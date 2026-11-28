@@ -149,11 +149,11 @@ function matterWhy(m: string): string {
   return "That code was not accepted. Codes last only a few minutes: make a new one in the maker's app and try again.";
 }
 let storeLooked = 0;
-async function software(): Promise<Software> {
+async function software(fresh = false): Promise<Software> {
   try {
     // The hub is asked to look for a newer Vincent now and then, so an update is offered the day it is out
     // (every couple of minutes on a hub set to take each one the minute it is out).
-    if (Date.now() - storeLooked > (store.updates === "eager" ? 2 : 30) * 60_000) { storeLooked = Date.now(); await supervisor("POST", "/store/reload", 60_000).catch(() => {}); }
+    if (Date.now() - storeLooked > (fresh ? 1 : store.updates === "eager" ? 2 : 30) * 60_000) { storeLooked = Date.now(); await supervisor("POST", "/store/reload", 60_000).catch(() => {}); }
     const info = await supervisor("GET", "/addons/self/info");
     return { version: info.version ?? "", latest: info.version_latest ?? info.version ?? "", canUpdate: !!info.update_available, updates: store.updates };
   } catch { return { version: "", latest: "", canUpdate: false, updates: store.updates }; }
@@ -811,7 +811,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (m === "GET" && path === "/api/brands") return json(res, 200, { brands: brandList() });
   if (m === "GET" && path === "/api/seen") return json(res, 200, { seen: await network.seen(new URL(req.url ?? "/", "http://hub").searchParams.get("fresh") === "1").catch(() => []) });
-  if (m === "GET" && path === "/api/software") return json(res, 200, await software());
+  // Asked from Settings, the hub looks afresh, so "up to date" is true this minute.
+  if (m === "GET" && path === "/api/software") return json(res, 200, await software(new URL(req.url ?? "/", "http://hub").searchParams.has("fresh")));
   const photo = /^\/api\/rooms\/([a-f0-9]+)\/photo$/.exec(path);
   if (m === "GET" && photo) {
     const file = store.photoFile(photo[1]);

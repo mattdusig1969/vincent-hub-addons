@@ -50,11 +50,11 @@ const PLAINER: Record<string, Record<string, { label: string; help: string; requ
 /** Tuya says "login error" for two different things; which one depends on the step. */
 /** When the hub could not find the device by itself: what to do, and where the address is. */
 const HOST_HELP: Record<string, { text: string; help: string }> = {
-  webostv: { text: "No LG TV is answering on your home network. Turn the TV on, then tap Continue and Vincent looks again. If the TV is already on, it has dropped off the network: on the TV open Settings, then Network, and check it says Connected, on the same network as your hub.", help: "Leave this empty and Vincent looks for the TV. Only if that keeps failing: on the TV open Settings, then Network, then your Wi-Fi or wired connection, and type the address shown there. It is four numbers with dots, like 192.168.1.42." },
+  webostv: { text: "No LG TV is answering on your home network. Turn the TV on, give it a few seconds, then tap Look again.", help: "On the TV open Settings, then Network, then your Wi-Fi or wired connection, and type the address shown there. It is four numbers with dots, like 192.168.1.42." },
 };
 /** Said under the address when looking again still found nothing, or a typed address is not the device. */
 const HOST_STILL: Record<string, { none: string; wrong: string }> = {
-  webostv: { none: "Still no LG TV answering. On the TV open Settings, then Network. If it does not say Connected, connect it there, then tap Continue.", wrong: "No LG TV answers at that address. Check the numbers, and that the TV is on." },
+  webostv: { none: "Still no LG TV answering. If the TV is on, open its Settings, then Network. If it does not say Connected, connect it there, then tap Look again.", wrong: "No LG TV answers at that address. Check the numbers, and that the TV is on." },
 };
 /** A maker's reasons in our words where the general ones mislead: by driver. */
 const WHY_FOR: Record<string, Record<string, string>> = {
@@ -179,7 +179,7 @@ export class Flows {
       }
     }
     const lost = HOST_HELP[driver];
-    if (asksHost && lost) { step = { ...step, text: lost.text, fields: step.fields.map((f) => (f.name === "host" ? { ...f, label: "The TV's address, only if Vincent cannot find it", required: false, help: lost.help } : f)) }; const o = this.open.get(step.flow!); if (o) { o.fields = step.fields; o.look = true; } this.last.set(step.flow!, step); }
+    if (asksHost && lost) { step = { ...step, text: lost.text, action: "Look again", fields: step.fields.map((f) => (f.name === "host" ? { ...f, label: "The TV's address", required: false, help: lost.help, lastResort: true } : f)) }; const o = this.open.get(step.flow!); if (o) { o.fields = step.fields; o.look = true; } this.last.set(step.flow!, step); }
     // A maker that asks for an address and says nothing more: our words on where that address is shown.
     if (step.kind === "form" && step.flow && step.fields.some((f) => f.name === "host" && f.type === "text")) {
       const fields = step.fields.map((f) => (f.name === "host" && !f.help ? { ...f, help: "The device shows its address in its own network settings. It is four numbers with dots, like 192.168.1.42." } : f.name === "port" && !f.help ? { ...f, help: "Leave this as it is unless the device's settings show a different number." } : f));

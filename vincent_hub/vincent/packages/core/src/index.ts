@@ -319,6 +319,8 @@ export interface Brand {
 
 /** One question from a maker while a device is being added. */
 export interface StepField {
+  /** A last resort (a device's network address): kept out of sight until the person asks for it. */
+  lastResort?: boolean;
   name: string;
   label: string;
   help?: string;
@@ -341,6 +343,8 @@ export interface StepField {
 export interface Step {
   /** link = the maker's own website has to be visited (`url`); the hub notices when that is finished. */
   kind: "form" | "wait" | "done" | "stopped" | "link";
+  /** What the form's main button says, when "Continue" is not it ("Look again"). */
+  action?: string;
   /** Help kept out of the way until it is needed: what to do when the maker's sign-in will not go through. */
   trouble?: string;
   /** With `wait`: what is going on, in a word ("Installing…"). */
