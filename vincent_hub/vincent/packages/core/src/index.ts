@@ -273,6 +273,10 @@ export interface HubStatus {
   owner: string;
   /** Vincent's own version on the hub. */
   vincent?: string;
+  /** When the home was last used from a phone or tablet, or last changed. */
+  used?: string;
+  /** How many rooms the home has. */
+  rooms?: number;
 }
 
 /** What the app hands the hub service at the end of first-time setup. */

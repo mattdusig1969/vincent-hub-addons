@@ -17,6 +17,8 @@ let list: Change[] = [];
 try { if (existsSync(file)) list = JSON.parse(readFileSync(file, "utf8")); } catch { list = []; }
 
 export const changes = {
+  /** When the last change was written down, if any. */
+  last(): string | undefined { return list[list.length - 1]?.at; },
   add(who: string, what: string, kind = "settings"): void {
     const text = what.trim().slice(0, 200);
     if (!text) return;

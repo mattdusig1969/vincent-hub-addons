@@ -263,6 +263,8 @@ keeper?.start();
 
 // The app is not always served from here (the iPhone app carries its own copy), so any origin may ask,
 // but only a paired phone or tablet gets an answer.
+/** When a phone or tablet of this home last asked for anything. */
+let usedAt = 0;
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
 
 /** Settings (adding, ignoring, removing, rooms) need the admin PIN. A correct PIN opens them on that device for a while. */
@@ -317,7 +319,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const m = req.method ?? "GET";
 
   if (m === "GET" && path === "/api/status") {
-    const s: HubStatus = { connected: ha.connected, version: ha.version, homeName: store.homeName || ha.homeName, reviewed: store.reviewed, setUp: store.setUp, owner: store.owner, vincent: myVersion };
+    const s: HubStatus = { connected: ha.connected, version: ha.version, homeName: store.homeName || ha.homeName, reviewed: store.reviewed, setUp: store.setUp, owner: store.owner, vincent: myVersion,
+      // Two homes on one network can share a name: when each was last used, and how many rooms it has, tell them apart.
+      used: [usedAt ? new Date(usedAt).toISOString() : "", changes.last() ?? ""].sort().pop() || undefined, rooms: store.setUp ? store.rooms().length : undefined };
     return json(res, 200, s);
   }
   if (m === "OPTIONS") { res.writeHead(204, CORS); res.end(); return; }
@@ -363,6 +367,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || new URL(req.url ?? "/", "http://hub").searchParams.get("k") || "";
   if (!store.paired(key)) return json(res, 401, { code: "pair", error: "This device has not joined this home." });
   /** Writes one line in the home's change log, against this phone or tablet (and its person, when it has said who). */
+  usedAt = Date.now();
   const me = store.device(key)!;
   const say = (what: string, kind = "settings") => { if (what) changes.add(me.person && !me.name.startsWith(me.person) ? `${me.person}, on ${me.name}` : me.name, what, kind); };
   /** The control a request is about, with its device. */
