@@ -548,6 +548,18 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const kept = store.starsOf(key);
     return json(res, 200, { stars: kept ? await media.mendStars(kept as any[]).catch(() => kept) : null, person: store.device(key)?.person ?? "" });
   }
+  // The host swiped to on the Home page. No PIN: it changes a face, not the house. On the owner's device it is the home's
+  // host (every device that has not chosen its own follows); on any other, that device's own.
+  if (m === "POST" && path === "/api/host") {
+    const b = await body(req), who = CHARACTERS.find((c) => c.id === b.character);
+    if (!who) return json(res, 400, { error: "There is no host by that name." });
+    if (store.isOwner(key)) {
+      if (who.id !== store.character) say(`Made ${who.name} the host`);
+      store.setCharacter(who.id); store.setRotate("off");
+    } else store.setLook(key, { ...store.lookOf(key), character: who.id, rotate: "off" });
+    changed();
+    return json(res, 200, { ok: true });
+  }
   if (m === "POST" && path === "/api/look") {
     const b = await body(req);
     if (b.reset === true) { store.setLook(key, null); changed(); return json(res, 200, { ok: true }); }
