@@ -600,7 +600,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const turns = earlier;
     if (!turns.length || turns[turns.length - 1].role !== "you") return json(res, 400, { error: "Nothing was asked." });
     try {
-      const out = await talk.reply(who, turns, asker);
+      const out = await talk.reply(who, turns, asker, b.hosts ? { from: typeof b.from === "string" ? b.from : undefined } : undefined);
       if (out.did.length) changed();
       return json(res, 200, { ok: true, ...out });
     } catch (e) {

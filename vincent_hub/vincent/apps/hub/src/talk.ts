@@ -188,19 +188,25 @@ export class Talk {
   get available(): boolean { return true; }
 
   /** One reply from the host. `turns` is the conversation so far, ending with what the person just said. */
-  async reply(character: string, turns: TalkTurn[], asker: TalkAsker): Promise<{ text: string; did: string[] }> {
+  async reply(character: string, turns: TalkTurn[], asker: TalkAsker, hosts?: { from?: string }): Promise<{ text: string; did: string[]; handoff?: string }> {
     if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
     const house = await this.deps.house(), { text: now, handles } = houseNow(house);
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
-    const system = this.system(character, asker, now);
-    const contents: any[] = turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) }] }));
+    // An app that can change hosts in the window says so: the host may then hand a typed conversation over, as a spoken one.
+    const others = CHARACTERS.filter((c) => c.id !== character), pick = [...others].sort(() => Math.random() - 0.5);
+    const came = hosts?.from ? CHARACTERS.find((c) => c.id === hosts.from && c.id !== character) : undefined;
+    const system = this.system(character, asker, now) + (!hosts || !others.length ? "" : `\n\nTHE OTHER HOSTS\nThis home has other hosts too: ${others.map((c) => c.name).join(", ")}. If the person asks to chat with one of them, to bring one on, or to switch to one, call bring_host, then write one short line in your own manner handing over to them by name. Never write as another host yourself.\nOnce in a conversation, and only when it is plainly winding down (the person says thanks, "okay, cool", "that's all" or the like, with nothing more to ask), add one short line in your own manner that you can always bring ${pick.length > 1 ? `${pick[0].name} or ${pick[1].name}` : pick[0].name} into the chat, or any of the others: they need only ask, for example "Hey, can I chat with ${pick[pick.length - 1].name}?". Say it once only: never if it was already said earlier in this conversation, never while they are in the middle of something, and never if the hosts have already changed in this conversation.`)
+      + (came ? `\n\nYOU HAVE JUST BEEN BROUGHT IN\n${came.name}, another of this home's hosts, was in this typed conversation and has just handed it to you, because the person asked for you by name. Write one or two short, warm lines in your own manner: thank ${came.name} in a word, say hello to the person, and ask what you can do for them. Do not call bring_host now.` : "");
+    const tools = !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }];
+    let handoff: string | undefined;
+    const contents: any[] = came ? [{ role: "user", parts: [{ text: `Hello, ${CHARACTERS.find((c) => c.id === character)?.name ?? "there"}.` }] }] : turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) }] }));
     const did: string[] = [];
 
     let again = 0;
     for (let round = 0; round < 7; round++) {
       let r: Response;
       try {
-        r = await google(`v1beta/models/${MODEL}:generateContent`, { systemInstruction: { parts: [{ text: system }] }, contents, tools: TOOLS, safetySettings: again ? SAFETY_AGAIN : SAFETY, generationConfig: { temperature: 0.8, maxOutputTokens: 2000 } }, { kind: "talk", device: asker.id, timeout: 25_000 });
+        r = await google(`v1beta/models/${MODEL}:generateContent`, { systemInstruction: { parts: [{ text: system }] }, contents, tools, safetySettings: again ? SAFETY_AGAIN : SAFETY, generationConfig: { temperature: 0.8, maxOutputTokens: 2000 } }, { kind: "talk", device: asker.id, timeout: 25_000 });
       } catch (e) {
         if (e instanceof CloudLimit) throw new TalkRefusal("limit", LIMIT_WORDS);
         // Too slow is not the same as offline: say which.
@@ -219,19 +225,25 @@ export class Talk {
         // story of a thunderstorm and a cable. Those are asked once more, a little less strictly on unkindness alone.
         if (!text && again++ < 2) continue;
         // Stopped by the service's own safety check, or nothing came back: a polite way out, never a blank.
-        return { text: text || "I would rather not go there. Is there something about the house I can help with?", did };
+        return { text: text || (handoff ? "One moment." : "I would rather not go there. Is there something about the house I can help with?"), did, handoff };
       }
       contents.push({ role: "model", parts });
       const answers: any[] = [];
       for (const p of calls) {
         const { name, args } = p.functionCall;
+        if (name === "bring_host") {
+          const to = others.find((c) => c.id === String(args?.host ?? ""));
+          if (to && !came) handoff = to.id;
+          answers.push({ functionResponse: { name, response: to && !came ? { ok: true, instruction: `${to.name} joins as soon as you finish. Write your one short handing-over line now, and nothing else.` } : { ok: false, error: "There is no host by that name here." } } });
+          continue;
+        }
         const result = await this.act(String(name), args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
         if ((result as any).ok && (result as any).did) did.push((result as any).did);
         answers.push({ functionResponse: { name, response: result } });
       }
       contents.push({ role: "user", parts: answers });
     }
-    return { text: "That took more steps than I can manage in one go. Ask me for one thing at a time.", did };
+    return { text: "That took more steps than I can manage in one go. Ask me for one thing at a time.", did, handoff };
   }
 
   /** Everything the host is told before a conversation: the rules, who they are, who is asking, and the house. */
