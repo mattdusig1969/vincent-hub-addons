@@ -10,7 +10,7 @@ import type { Media } from "./media.ts";
 
 /** What a scene may ask of a control. No "unlock": a scene never opens a door. No thermostats yet. */
 const ALLOWED = new Set(["on", "off", "brightness", "open", "close", "lock", "play", "pause"]);
-const KINDS = new Set(["favourite", "playlist", "radio", "input", "sxm", "spotify"]);
+const KINDS = new Set(["favourite", "playlist", "radio", "input", "sxm", "spotify", "amazon"]);
 const UNDO_FOR = 5 * 60_000;
 
 export const isRoomKind = (k: unknown): boolean => ROOM_KINDS.some((x) => x.id === k);
