@@ -11,12 +11,16 @@ import type { Control, ControlRequest, Device, Room } from "./index.ts";
 
 /** A scene's room when it is for the whole home. */
 export const WHOLE_HOME = "";
+/** Whether a scene shows in this room's row: the room's own, or one made for several rooms that include it. */
+export const sceneIn = (s: { room: string; rooms?: string[] }, room: string): boolean => s.room === room || (room !== WHOLE_HOME && !!s.rooms?.includes(room));
 
 export interface Scene {
   id: string;
   name: string;
   /** Room id, or WHOLE_HOME. */
   room: string;
+  /** A scene for several rooms names them here (room ids), and its `room` is WHOLE_HOME. It shows in each of those rooms. */
+  rooms?: string[];
   icon: string;
   steps: ControlRequest[];
   /** When it runs by itself, if it does. */

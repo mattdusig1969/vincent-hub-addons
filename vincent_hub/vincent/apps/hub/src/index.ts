@@ -61,6 +61,7 @@ import { Cameras } from "./cameras.ts";
 import { Intercom } from "./intercom.ts";
 import { HouseLine } from "./houseline.ts";
 import { Talk, TalkRefusal, type TalkDeps } from "./talk.ts";
+import { draftScene } from "./scenedraft.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Apple } from "./apple.ts";
@@ -312,9 +313,9 @@ async function raw(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
-async function body(req: IncomingMessage): Promise<any> {
+async function body(req: IncomingMessage, most = 100_000): Promise<any> {
   let raw = "";
-  for await (const chunk of req) { raw += chunk; if (raw.length > 100_000) throw new Error("request too large"); }
+  for await (const chunk of req) { raw += chunk; if (raw.length > most) throw new Error("request too large"); }
   return raw ? JSON.parse(raw) : {};
 }
 
@@ -649,10 +650,31 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (m === "POST" && path === "/api/scenes/undo") return json(res, 200, { ok: await scenes.back(String((await body(req)).undo ?? "")) });
   if (m === "POST" && path === "/api/scenes/refuse") { store.refuseScene(String((await body(req)).key ?? "")); changed(); return json(res, 200, { ok: true }); }
+  // A scene worked out from what someone said or typed. Nothing runs and nothing is saved: the draft goes back to be checked.
+  if (m === "POST" && path === "/api/scenes/draft") {
+    const b = await body(req, 3_000_000);
+    if (me.deny.includes("talk")) return json(res, 403, { code: "rule", error: "This device is not allowed to talk to the host. The home's owner can change that in Settings." });
+    const text = String(b.text ?? "").trim(), audio = typeof b.audio === "string" && /^[A-Za-z0-9+/=]+$/.test(b.audio) ? b.audio : "";
+    if (!text && !audio) return json(res, 400, { error: "Say or type what the scene should do." });
+    const before = b.before && typeof b.before === "object" ? { said: (Array.isArray(b.before.said) ? b.before.said : []).map((x: unknown) => String(x).slice(0, 600)).slice(-6), name: String(b.before.name ?? "").slice(0, 30), icon: sceneIcon(b.before.icon), steps: cleanSteps(b.before.steps), says: cleanSays(b.before.says) } : undefined;
+    try {
+      const draft = await draftScene({ text, audio, room: String(b.room ?? ""), before }, {
+        devices: () => devices.all(), rooms: () => store.rooms(), deny: me.deny, device: me.id,
+        inputs: async (id) => (await media.sources(id)).inputs.map((i) => i.title),
+        music: async (id, query, from) => { const r = await media.playByName(id, query, { from, stars: (store.starsOf(key) ?? []) as any, find: true }); return !r ? null : "choices" in r ? r.choices[0]?.item ?? null : r.item ?? null; },
+      });
+      return json(res, 200, { ok: true, draft });
+    } catch (e) {
+      if (e instanceof TalkRefusal) return json(res, 503, { code: e.code, error: e.message });
+      throw e;
+    }
+  }
   if (m === "POST" && path === "/api/scenes") {
     const b = await body(req);
     const room = String(b.room ?? "");
     if (room && !store.rooms().some((r) => r.id === room)) return json(res, 404, { error: "That room is gone." });
+    // A scene for several rooms: kept with the rooms it is for, and shown in each.
+    const rooms = !room && Array.isArray(b.rooms) ? [...new Set((b.rooms as unknown[]).map(String))].filter((id) => store.rooms().some((r) => r.id === id)) : [];
     const steps = cleanSteps(b.steps);
     if (!steps.length) return json(res, 400, { error: "A scene needs at least one thing to set." });
     // Everything off stays the home's own when it is changed: only what was taken out, set differently or added is kept, so later devices still join it.
@@ -663,7 +685,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       keep = steps.filter((st) => !auto.some((a) => a.id === st.id && a.action === st.action));
       off = { auto: "off", except: auto.filter((a) => !steps.some((st) => st.id === a.id)).map((a) => a.id) };
     }
-    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
+    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
     if (!id) return json(res, 404, { error: "That scene is gone." });
     { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
     // A schedule set for a moment that has only just passed starts tomorrow; it does not fire the instant it is saved.

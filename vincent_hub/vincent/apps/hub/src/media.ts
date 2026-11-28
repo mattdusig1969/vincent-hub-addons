@@ -286,14 +286,15 @@ export class Media {
    * choices are handed back so the host can ask which was meant (`from` then says which). With no clear match: Spotify,
    * then a loose match, then radio. An Echo with no clear match is simply asked. null = nothing by that name.
    */
-  async playByName(controlId: string, query: string, opts: { from?: string; stars?: MediaItem[] } = {}): Promise<{ title: string; from: string } | { choices: { title: string; from: string; source: string }[] } | null> {
+  /** `find` = only say what would be played (a scene being drafted wants to know, not to hear it): `item` comes back and nothing starts. */
+  async playByName(controlId: string, query: string, opts: { from?: string; stars?: MediaItem[]; find?: boolean } = {}): Promise<{ title: string; from: string; item?: MediaItem } | { choices: { title: string; from: string; source: string; item?: MediaItem }[] } | null> {
     const words = query.toLowerCase().replace(/\b(some|a|an|the|music|songs?|play|station|channel|radio|playlist|please)\b/g, " ").split(/[^a-z0-9']+/).filter(Boolean);
     if (!words.length) return null;
     /** How well a title answers what was asked: every word present is best, then most words. 0 = not it. */
     const plain = (t: string) => t.toLowerCase().replace(/\b(the|a|an)\b/g, " ").split(/[^a-z0-9']+/).filter(Boolean).join(" ");
     const score = (title: string, more = "") => { const t = `${title} ${more}`.toLowerCase(); const hit = words.filter((w) => t.includes(w)).length; return hit === words.length ? 2 + (plain(title) === words.join(" ") ? 1 : 0) : hit / words.length >= 0.6 ? 1 : 0; };
     const best = <T extends MediaItem>(items: T[]) => items.map((it) => ({ it, s: score(it.title, it.subtitle) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s)[0];
-    const start = async (it: MediaItem, from: string) => { await this.play(controlId, it); return { title: it.title, from }; };
+    const start = async (it: MediaItem, from: string) => { if (opts.find) return { title: it.title, from, item: it }; await this.play(controlId, it); return { title: it.title, from }; };
     const echo = (await this.devices.player(controlId)).integration === ECHO;
     const want = (opts.from ?? "").toLowerCase();
 
@@ -324,7 +325,7 @@ export class Media {
       if (it) return start(it, NAMES[want]);
       if (want === "amazon" && echo) return start({ kind: "amazon", id: query, title: query }, "Amazon Music");
     } else if (strong.size > 1) {
-      return { choices: [...strong].map(([source, it]) => ({ title: it.title, from: NAMES[source], source })) };
+      return { choices: [...strong].map(([source, it]) => ({ title: it.title, from: NAMES[source], source, ...(opts.find ? { item: it } : {}) })) };
     } else if (strong.size === 1) {
       const [[source, it]] = [...strong];
       return start(it, NAMES[source]);
@@ -332,7 +333,9 @@ export class Media {
 
     // Nothing by exactly that name. An Echo is simply asked: Alexa finds it on the household's own music service.
     if (echo && want !== "spotify") {
-      await this.play(controlId, { kind: "amazon", id: query, title: query, service: "DEFAULT" });
+      const asked: MediaItem = { kind: "amazon", id: query, title: query, service: "DEFAULT" };
+      if (opts.find) return { title: query, from: "Alexa", item: asked };
+      await this.play(controlId, asked);
       return { title: query, from: "Alexa" };
     }
     if (src?.spotify) {
