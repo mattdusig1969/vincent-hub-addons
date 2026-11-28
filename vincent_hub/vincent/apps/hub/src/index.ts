@@ -151,11 +151,12 @@ function matterWhy(m: string): string {
 let storeLooked = 0;
 async function software(): Promise<Software> {
   try {
-    // The hub is asked to look for a newer Vincent now and then, so an update is offered the day it is out.
-    if (Date.now() - storeLooked > 30 * 60_000) { storeLooked = Date.now(); await supervisor("POST", "/store/reload", 60_000).catch(() => {}); }
+    // The hub is asked to look for a newer Vincent now and then, so an update is offered the day it is out
+    // (every couple of minutes on a hub set to take each one the minute it is out).
+    if (Date.now() - storeLooked > (store.updates === "eager" ? 2 : 30) * 60_000) { storeLooked = Date.now(); await supervisor("POST", "/store/reload", 60_000).catch(() => {}); }
     const info = await supervisor("GET", "/addons/self/info");
-    return { version: info.version ?? "", latest: info.version_latest ?? info.version ?? "", canUpdate: !!info.update_available };
-  } catch { return { version: "", latest: "", canUpdate: false }; }
+    return { version: info.version ?? "", latest: info.version_latest ?? info.version ?? "", canUpdate: !!info.update_available, updates: store.updates };
+  } catch { return { version: "", latest: "", canUpdate: false, updates: store.updates }; }
 }
 
 let myVersion = "";
@@ -205,7 +206,9 @@ let lastSeenOpen = Date.now();
 setInterval(async () => {
   if (streams.size) lastSeenOpen = Date.now();
   const quiet = Date.now() - lastSeenOpen > 10 * 60_000, night = new Date().getHours() === 3;
-  if (!process.env.SUPERVISOR_TOKEN || !ha.connected || !(quiet || night)) return;
+  // The household chooses: by itself at a quiet time (the usual), the minute one is out (someone trying each new version), or only when asked.
+  if (store.updates === "manual") return;
+  if (!process.env.SUPERVISOR_TOKEN || !ha.connected || !(quiet || night || store.updates === "eager")) return;
   if (backup && !["", "done", "failed"].includes(backup.state.step)) return;
   try {
     const soft = await software();
@@ -218,7 +221,7 @@ setInterval(async () => {
     changes.add("The hub", `Updated Vincent to ${soft.latest}`);
     await ha.service("update", "install", entity);
   } catch (e) { console.log(`[hub] could not update itself: ${(e as Error).message}`); }
-}, 5 * 60_000);
+}, 2 * 60_000);
 const echoSame = new Map<string, { sig: string; since: number }>();
 let echoFresh = 0;
 /** Somebody's starred music changed (or whose device it is): every open app checks its own list at once. */
@@ -831,6 +834,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   ];
 
   if (path === "/api/erase/preview") return json(res, 200, await erasePreview(ha, devices, lists));
+  if (path === "/api/software/updates") {
+    const mode = String((await body(req)).mode ?? "");
+    if (mode !== "auto" && mode !== "eager" && mode !== "manual") return json(res, 400, { error: "Choose how the hub takes newer versions." });
+    if (mode !== store.updates) say(mode === "auto" ? "Set the hub to update itself at a quiet time" : mode === "eager" ? "Set the hub to update the minute a newer Vincent is out" : "Set the hub to update only when asked");
+    store.setUpdates(mode);
+    return json(res, 200, { ok: true });
+  }
   if (path === "/api/software/update") {
     await supervisor("POST", "/store/reload", 60_000).catch(() => {});
     const info = await supervisor("GET", "/addons/self/info");

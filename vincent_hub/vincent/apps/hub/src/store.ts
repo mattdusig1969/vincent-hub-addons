@@ -72,6 +72,7 @@ interface Saved {
   character?: string;
   /** off = always the chosen character; daily / hourly = a different host by turns. */
   rotate?: string;
+  updates?: string;
   /** character id -> the voice the home chose for it */
   voices?: Record<string, { locale: string; voice: string }>;
   homeName?: string;
@@ -327,6 +328,9 @@ export const store = {
   setCustom(c: { font: string; shape: string; outfits?: Record<string, string> }): void { saved.custom = c; save(); },
   get character(): string { return saved.character ?? "vincent"; },
   setCharacter(c: string): void { saved.character = c; save(); },
+  /** How this hub takes newer versions of Vincent. */
+  get updates(): "auto" | "eager" | "manual" { return saved.updates === "eager" || saved.updates === "manual" ? saved.updates : "auto"; },
+  setUpdates(mode: "auto" | "eager" | "manual"): void { saved.updates = mode; save(); },
   get rotate(): string { return saved.rotate ?? "off"; },
   setRotate(r: string): void { saved.rotate = r; save(); },
   get voices(): Record<string, { locale: string; voice: string }> { return saved.voices ?? {}; },

@@ -228,7 +228,9 @@ export function timerWords(seconds: number): string {
 export interface HomePlace { zip: string; place: string; timeZone: string; contact: string }
 
 /** The hub's own software. */
-export interface Software { version: string; latest: string; canUpdate: boolean }
+/** How a hub takes newer versions of Vincent: by itself overnight or when nobody is using the app; the minute one is out; or only when asked. */
+export type UpdateMode = "auto" | "eager" | "manual";
+export interface Software { version: string; latest: string; canUpdate: boolean; updates?: UpdateMode }
 
 export interface Room {
   id: string;
