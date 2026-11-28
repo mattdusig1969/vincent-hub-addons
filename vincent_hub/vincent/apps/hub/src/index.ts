@@ -511,11 +511,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   // Everyday use: no PIN.
   // The look this device shows: the home's, with whatever this device chose for itself laid over it.
   // The owner's device has no look of its own: the home's look IS its look. One left over from earlier would hide every change it makes.
-  const mine = store.isOwner(key) ? {} : store.lookOf(key);
+  // (The one thing it may keep for itself is the host swiped to on its Home page; choosing a host in Settings clears that.)
+  const mine: ReturnType<typeof store.lookOf> = store.isOwner(key) ? (({ character, rotate }) => ({ ...(character ? { character } : {}), ...(rotate ? { rotate } : {}) }))(store.lookOf(key)) : store.lookOf(key);
   if (m === "GET" && path === "/api/devices")
     return json(res, 200, {
       // A player showing no picture of its own (a radio station) wears the picture of what was started on it.
-      devices: (await devices.all()).map((d) => (d.controls.some((c) => c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id)) ? { ...d, controls: d.controls.map((c) => (c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id) ? { ...c, art: media.artFor(c.id) } : c)) } : d)), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
+      devices: (await devices.all()).map((d) => (d.controls.some((c) => c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id)) ? { ...d, controls: d.controls.map((c) => (c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id) ? { ...c, art: media.artFor(c.id) } : c)) } : d)), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: !store.isOwner(key) && Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
       weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: store.place?.timeZone ?? "", contact: isUnlocked(key) ? store.contact : "" },
     });
   // A device's own look. The home's look belongs to the owner's device (set in /api/home, with the PIN); every other
@@ -548,15 +549,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const kept = store.starsOf(key);
     return json(res, 200, { stars: kept ? await media.mendStars(kept as any[]).catch(() => kept) : null, person: store.device(key)?.person ?? "" });
   }
-  // The host swiped to on the Home page. No PIN: it changes a face, not the house. On the owner's device it is the home's
-  // host (every device that has not chosen its own follows); on any other, that device's own.
+  // The host swiped to on the Home page. Anyone may, with no PIN: it changes the face on this device only, never the
+  // whole home's. (The home's host is chosen in Settings, by whoever holds the PIN.)
   if (m === "POST" && path === "/api/host") {
     const b = await body(req), who = CHARACTERS.find((c) => c.id === b.character);
     if (!who) return json(res, 400, { error: "There is no host by that name." });
-    if (store.isOwner(key)) {
-      if (who.id !== store.character) say(`Made ${who.name} the host`);
-      store.setCharacter(who.id); store.setRotate("off");
-    } else store.setLook(key, { ...store.lookOf(key), character: who.id, rotate: "off" });
+    store.setLook(key, { ...store.lookOf(key), character: who.id, rotate: "off" });
     changed();
     return json(res, 200, { ok: true });
   }
@@ -1003,6 +1001,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     }
     if (typeof b.character === "string" && CHARACTERS.some((c) => c.id === b.character)) store.setCharacter(b.character);
     if (["off", "daily", "hourly"].includes(b.rotate)) store.setRotate(b.rotate);
+    // The home's host chosen here is the one this device shows too: a host it had swiped to for itself gives way.
+    if (typeof b.character === "string" || typeof b.rotate === "string") { const { character: _c, rotate: _r, ...rest } = store.lookOf(key); if (_c || _r) store.setLook(key, rest); }
     if (Number.isInteger(b.colorKeep) && b.colorKeep >= 0 && b.colorKeep <= 0xffffff) { store.keepColor(b.colorKeep); say("Kept a new colour for the lights"); }
     if (Number.isInteger(b.colorDrop)) store.dropColor(b.colorDrop);
     if (b.voicesReset === true && Object.keys(store.voices).length) { store.clearVoices(); say("Set every character's voice back to its own"); }
