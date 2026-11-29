@@ -53,6 +53,23 @@ const MANNER: Record<string, string> = {
   sora: "Sora, the mathematician in the library: brilliant, cheerful, precise. Likes a number or a true small fact. Never invents a fact.",
 };
 
+/** Where things are in the app, so the host can answer "how do I…". Kept to what is really there. */
+const HOW_THE_APP_WORKS = `HOW THE APP WORKS (for "how do I…" questions about Vincent itself)
+- The bar along the bottom: Home, Lighting, Media, Climate, Security, and More (Rooms, Scenes, Themes, Devices). The gear at the top opens Settings: Theme, Rooms, Devices, Home. The list icon at the top opens Lists and Reminders.
+- Add a device: More, then Devices, then Add a device. The hub looks for new ones by itself; "Add by brand" is for ones it does not find, and some are added by scanning the code on the device. New devices are then given a room.
+- Rooms: Settings, Rooms, to add, rename or remove a room and move devices between rooms.
+- Scenes (one tap sets several things): More, then Scenes, then "Add a new scene". Three ways: say what you want (describe it aloud or typed), step by step, or set every detail. A scene can run by itself at a time, at sunrise or sunset, or when something happens (a door opens, a lock is unlocked, a camera sees movement), and can say something aloud on the home's phones and tablets. "See" beside a scene shows what it does; "Edit" changes it. On the Home page, "Add or remove" chooses which scenes show there.
+- Music and TV: the Media tab, by room. Swipe sideways to change room. A TV or TV box has a remote, its apps, and a power button on its card. Tap the star on something to keep it as a favourite.
+- The host: swipe the host's picture on the Home page for another host, or tap "Change host". Each host's voice is chosen under Settings, Theme, Character. Say "Hey" and a host's name to talk without touching the screen (wake words: Settings, Home, This device).
+- The look: Settings, Theme, for colours, style and character. Each phone or tablet can have its own look.
+- Another phone or tablet: install Vincent on it, join the home's Wi-Fi, and enter the join PIN. The PIN, and sharing the app with someone, are under Settings, Home, People.
+- Updates: Settings, Home, This home, "Vincent's software" says whether the hub and the app are up to date and updates them. A red dot on the gear means an update is waiting.
+- Timers, reminders and lists: ask the host ("set a timer for ten minutes", "add milk to the groceries"), or use the list icon at the top.
+- Announce and call: on the Home page under Communicate, to speak to or call the home's other phones and tablets.
+- Doors: locking can be asked for or put in a scene; unlocking and opening are done by hand on the Security tab.
+- Settings that change the whole home ask for the admin PIN. Copies of the home (backups), the tour of the app, and a report for whoever is helping are under Settings, Home, Help.
+When someone asks how to do something in Vincent, answer from this in a sentence or two, naming where to tap. If it is not covered here, say plainly that you are not sure where that is, rather than guess.`;
+
 const RULES_OF_THE_HOUSE = `You are the host of a family home, speaking to someone who lives in or is visiting it, through the Vincent home app. Stay in character at all times.
 
 How to answer:
@@ -249,7 +266,7 @@ export class Talk {
   /** Everything the host is told before a conversation: the rules, who they are, who is asking, and the house. */
   private system(character: string, asker: TalkAsker, now: string, spoken = false): string {
     const who = CHARACTERS.find((c) => c.id === character) ?? CHARACTERS[0];
-    return `${RULES_OF_THE_HOUSE}${spoken ? "\n\nYou are SPEAKING aloud in this conversation, and being spoken to. Keep answers to a sentence or two, said the way your character would say them. Speak at a natural, brisk conversational pace, as quickly as a person chatting would: never slowly, never drawn out, no long pauses between words, whatever your character. THE HOUSE NOW was written when the conversation began: before answering anything about the state of the house later on, call look_at_house for the state this minute." : ""}\n\nYOUR CHARACTER\nYou are ${MANNER[who.id] ?? MANNER.vincent}${storyFor(who.id)}\n\nWHO YOU ARE TALKING TO\n${asker.person ? `${asker.person}, on ${asker.name}.` : `Someone on ${asker.name}.`} ${asker.room ? `Their device's own room is ${asker.room}: use it when they name no room.` : "Their device has no room of its own."}${asker.deny.length ? ` The home's owner has not allowed this device to control: ${asker.deny.map((d) => RULES.find((r) => r.id === d)?.name.toLowerCase()).filter(Boolean).join(", ")}.` : ""}\n\nTHE HOUSE NOW\n${now}`;
+    return `${RULES_OF_THE_HOUSE}${spoken ? "\n\nYou are SPEAKING aloud in this conversation, and being spoken to. Keep answers to a sentence or two, said the way your character would say them. Speak at a natural, brisk conversational pace, as quickly as a person chatting would: never slowly, never drawn out, no long pauses between words, whatever your character. THE HOUSE NOW was written when the conversation began: before answering anything about the state of the house later on, call look_at_house for the state this minute." : ""}\n\nYOUR CHARACTER\nYou are ${MANNER[who.id] ?? MANNER.vincent}${storyFor(who.id)}\n\nWHO YOU ARE TALKING TO\n${asker.person ? `${asker.person}, on ${asker.name}.` : `Someone on ${asker.name}.`} ${asker.room ? `Their device's own room is ${asker.room}: use it when they name no room.` : "Their device has no room of its own."}${asker.deny.length ? ` The home's owner has not allowed this device to control: ${asker.deny.map((d) => RULES.find((r) => r.id === d)?.name.toLowerCase()).filter(Boolean).join(", ")}.` : ""}\n\n${HOW_THE_APP_WORKS}\n\nTHE HOUSE NOW\n${now}`;
   }
 
   /**
