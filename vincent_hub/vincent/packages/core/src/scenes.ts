@@ -99,6 +99,10 @@ export interface SceneWhen {
   at: "time" | "sunrise" | "sunset" | "event";
   /** For at = "event": the thing watched (control id), what it must do, and its name as it was when chosen. */
   event?: { id: string; to: TriggerTo; name: string };
+  /** For at = "event": it only counts between these two times of day ("HH:MM"; the second may be past midnight). */
+  between?: { from: string; to: string };
+  /** For at = "event": it only counts while the sun is down. */
+  dark?: boolean;
   /** "HH:MM", 24-hour, for at = "time". */
   time: string;
   /** Minutes after (or, negative, before) the sun, for at = "sunrise" / "sunset". */
@@ -133,6 +137,22 @@ export function triggerState(c: Control): string {
 }
 /** Whether a schedule's days include today, by the home's own clock. */
 export const whenToday = (when: SceneWhen, now: number, zone: string): boolean => when.days.includes(local(now, zone).day);
+const minutesOf = (hhmm: string): number | undefined => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+const clock = (hhmm: string): string => { const m = minutesOf(hhmm) ?? 0, h = Math.floor(m / 60); return `${((h + 11) % 12) + 1}:${String(m % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+/**
+ * Whether something happening right now may set the scene off: on one of its days, inside its hours if it has any,
+ * and in the dark if it asks for that. (The sun is down when the next sunrise comes before the next sunset.)
+ */
+export function whenAllows(when: SceneWhen, now: number, zone: string, sun?: SunTimes): boolean {
+  const here = local(now, zone);
+  if (!when.days.includes(here.day)) return false;
+  if (when.between) {
+    const from = minutesOf(when.between.from), to = minutesOf(when.between.to);
+    if (from !== undefined && to !== undefined && from !== to) { const inside = from < to ? here.minutes >= from && here.minutes < to : here.minutes >= from || here.minutes < to; if (!inside) return false; }
+  }
+  if (when.dark && sun) { const rise = Date.parse(sun.rise), set = Date.parse(sun.set); if (!isNaN(rise) && !isNaN(set) && !(rise < set)) return false; }
+  return true;
+}
 
 /** The next sunrise and sunset at the home (ISO times). */
 export interface SunTimes { rise: string; set: string }
@@ -579,7 +599,7 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function whenWords(when: SceneWhen): string {
   const d = [...new Set(when.days)].sort();
   const days = d.length === 7 ? "Every day" : d.join() === "1,2,3,4,5" ? "Weekdays" : d.join() === "0,6" ? "Weekends" : d.map((n) => DAY_NAMES[n]).join(", ");
-  if (when.at === "event") return when.event ? `When ${when.event.name} ${triggerWords(when.event.to)}${d.length === 7 ? "" : `, ${days.toLowerCase()}`}` : "When something happens";
+  if (when.at === "event") return when.event ? `When ${when.event.name} ${triggerWords(when.event.to)}${d.length === 7 ? "" : `, ${days.toLowerCase()}`}${when.between ? `, between ${clock(when.between.from)} and ${clock(when.between.to)}` : ""}${when.dark ? ", after dark" : ""}` : "When something happens";
   if (when.at === "time") {
     const [h, m] = when.time.split(":").map(Number);
     return `${days} at ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;

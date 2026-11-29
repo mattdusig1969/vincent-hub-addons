@@ -80,7 +80,7 @@ import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { dayKey, whenDue, whenWords, whenToday, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -240,7 +240,7 @@ setInterval(async () => {
       if (cur === undefined || was === undefined || cur === was) continue;
       // A camera's state is its latest event and when; anything else is the one word it waits for.
       const hit = ev.to === "motion" || ev.to === "ding" ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
-      if (!hit || !whenToday(s.when!, now, zone) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
+      if (!hit || !whenAllows(s.when!, now, zone, sunTimes()) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
       triggerRan.set(s.id, now);
       changes.add("Vincent", `Ran "${s.name}": ${whenWords(s.when!).replace(/^When /, "")}`, "scenes");
       scenes.run(s.steps)

@@ -24,7 +24,9 @@ export function cleanWhen(raw: any): SceneWhen | undefined {
   const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw.time)) ? String(raw.time) : "19:00";
   const days = [...new Set((Array.isArray(raw.days) ? raw.days : []).map(Number).filter((d: number) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() as number[];
   const offset = Math.max(-180, Math.min(180, Math.round(Number(raw.offset) || 0)));
-  return { on: !!raw.on && days.length > 0 && (raw.at !== "event" || !!event), at, time, offset, days, ...(event ? { event } : {}) };
+  const hhmm = (v: unknown) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : "");
+  const between = event && raw.between && hhmm(raw.between.from) && hhmm(raw.between.to) && raw.between.from !== raw.between.to ? { from: hhmm(raw.between.from), to: hhmm(raw.between.to) } : undefined;
+  return { on: !!raw.on && days.length > 0 && (raw.at !== "event" || !!event), at, time, offset, days, ...(event ? { event } : {}), ...(between ? { between } : {}), ...(event && raw.dark === true ? { dark: true } : {}) };
 }
 
 /** Keeps only steps a scene is allowed to hold, one per control. */
