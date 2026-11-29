@@ -57,12 +57,12 @@ export async function tvAnswers(entry: string): Promise<{ host: string; on: bool
  * knocking at the old one. The network's own table is read first; if the TV is not in it, every address on the hub's
  * networks is knocked on once (which fills the table) and it is read again.
  */
-export async function findTv(macs: (string | undefined)[]): Promise<string | undefined> {
+export async function findTv(macs: (string | undefined)[], walk = true): Promise<string | undefined> {
   const want = new Set(macs.filter((m): m is string => !!m && MAC.test(m)).map((m) => m.toLowerCase().replace(/-/g, ":")));
   if (!want.size) return undefined;
   const look = async () => { for (const [ip, mac] of await neighbours()) if (want.has(mac)) return ip; return undefined; };
   const known = await look();
-  if (known) return known;
+  if (known || !walk) return known;
   const hosts: string[] = [];
   for (const nets of Object.values(networkInterfaces()) as { family: string; internal: boolean; address: string; netmask: string }[][]) for (const n of nets ?? []) {
     if (n.family !== "IPv4" || n.internal) continue;

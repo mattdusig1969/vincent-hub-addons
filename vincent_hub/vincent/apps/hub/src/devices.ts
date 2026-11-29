@@ -320,21 +320,31 @@ export class Devices {
    * A television that is plainly on (it answers on the network) while Home Assistant has it down as unreachable: its link
    * was lost while it was off and has not come back. It is connected to afresh, at most every few minutes for each TV.
    */
+  private tvReloaded = new Map<string, number>();
+  private tvWalked = new Map<string, number>();
   async refreshTvs(): Promise<void> {
     if (!this.snap) return;
     for (const ref of this.snap.controls.values()) {
       if (!ref.entry || ref.domain !== "media_player") continue;
       const st = this.ha.states.get(ref.entityId)?.state;
-      if (st !== "unavailable" && st !== "unknown" && st !== undefined) continue;
-      if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < 3 * 60_000) continue;
+      // Unreachable, or simply "off": Home Assistant calls a TV off when nothing answers at the address it has, which is
+      // also how a TV that moved to a new address looks.
+      const off = st === "off";
+      if (!off && st !== "unavailable" && st !== "unknown" && st !== undefined) continue;
+      if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < (off ? 2 : 3) * 60_000) continue;
       const tv = await tvAnswers(ref.entry).catch(() => undefined);
       if (!tv) continue;
+      // Shown as off while it answers where it is expected: Home Assistant normally notices by itself; if it has not in ten minutes, connect afresh.
+      if (off && tv.on) { const since = Date.parse(this.ha.states.get(ref.entityId)?.last_changed ?? ""); if (!(Date.now() - since > 10 * 60_000) || Date.now() - (this.tvReloaded.get(ref.entry) ?? 0) < 10 * 60_000) { this.reconnected.set(ref.entry, Date.now()); continue; } this.tvReloaded.set(ref.entry, Date.now()); }
       if (!tv.on) {
         this.reconnected.set(ref.entry, Date.now());
+        // A TV that is off is looked for in the network's own table each time, and by knocking on every address only now and then.
+        const walk = !off || Date.now() - (this.tvWalked.get(ref.entry) ?? 0) > 30 * 60_000;
+        if (walk) this.tvWalked.set(ref.entry, Date.now());
         // Nothing at the address Home Assistant has for it. The router may have given the TV a new one: it is looked for by
         // its hardware address, and if it answers somewhere else, its setup is pointed there (Home Assistant checks it is the same TV).
-        const now = await findTv([store.tvMac(ref.entry), ref.mac]).catch(() => undefined);
-        if (!now || now === tv.host) { console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off`); continue; }
+        const now = await findTv([store.tvMac(ref.entry), ref.mac], walk).catch(() => undefined);
+        if (!now || now === tv.host) { if (!off) console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off`); continue; }
         try {
           const flow = await this.ha.rest("POST", "/config/config_entries/flow", { handler: "webostv", entry_id: ref.entry, show_advanced_options: false }) as { flow_id?: string; type?: string };
           const done = flow?.flow_id && flow.type === "form" ? await this.ha.rest("POST", `/config/config_entries/flow/${flow.flow_id}`, { host: now }) as { type?: string; reason?: string } : undefined;
