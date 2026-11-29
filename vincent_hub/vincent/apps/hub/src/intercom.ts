@@ -79,6 +79,18 @@ export class Intercom {
   }
   private label(s: Screen): string { return s.room ? this.roomName(s.room) : s.name; }
 
+  /** Plays a recording made by the home itself (a scene's announcement) on the screens named, or on every open screen when none are. */
+  say(from: string, to: string[], data: Buffer, type: string, seconds: number): number {
+    for (const [id, c] of this.clips) if (Date.now() - c.at > CLIP_KEEP_MS) this.clips.delete(id);
+    const reach = [...this.screens.values()].filter((s) => !to.length || to.includes(s.id));
+    if (!reach.length) return 0;
+    const id = randomBytes(10).toString("hex");
+    this.clips.set(id, { data, type, at: Date.now() });
+    for (const s of reach) s.send("announce", { clip: id, from, seconds: Math.min(60, Math.max(1, Math.round(seconds) || 1)) });
+    console.log(`[intercom] the home's announcement to ${reach.length} screen(s), ${Math.round(data.length / 1000)} kB`);
+    return reach.length;
+  }
+
   /** Plays a recording on every screen in the places given. Returns how many screens it reached. */
   announce(line: string, places: string[], data: Buffer, type: string, seconds: number): { reached: number } {
     const from = this.whoIs(line);

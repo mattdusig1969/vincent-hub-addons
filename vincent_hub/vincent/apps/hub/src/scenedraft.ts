@@ -13,7 +13,7 @@ import { TalkRefusal } from "./talk.ts";
 
 const MODEL = process.env.VINCENT_TALK_MODEL || "gemini-3.8-flash";
 
-export interface DraftAsk { /** What was typed. */ text?: string; /** What was said: a WAV recording, base64. */ audio?: string; /** The room the person started from, if any (room id). */ room?: string; /** A draft to change, with what was asked for so far. */ before?: { said: string[]; name: string; icon: string; steps: ControlRequest[]; says: string[] } }
+export interface DraftAsk { /** What was typed. */ text?: string; /** What was said: a WAV recording, base64. */ audio?: string; /** The room the person started from, if any (room id). */ room?: string; /** A draft to change, with what was asked for so far. */ before?: { said: string[]; name: string; icon: string; steps: ControlRequest[]; says: string[]; announce?: string } }
 export interface SceneDraft {
   /** What was understood to have been said or typed this time. */
   heard: string;
@@ -22,6 +22,8 @@ export interface SceneDraft {
   rooms: string[]; whole: boolean;
   steps: ControlRequest[];
   says: string[];
+  /** Words to be said aloud on the home's phones and tablets when it runs, if any were asked for. */
+  announce: string;
   /** What was asked for and could not be put in, in plain words. */
   missing: string[];
   /** One short question, when something essential could not be told. */
@@ -43,7 +45,7 @@ const handleOf = (n: number) => `t${n + 1}`;
 const label = (d: Device, c: Control) => (c.name === d.name || d.controls.length === 1 ? d.name : `${d.name} ${c.name}`);
 
 interface ModelStep { handle: string; do: string; level?: number; music?: string; from?: string; input?: string; volume?: number }
-interface ModelOut { heard?: string; name?: string; icon?: string; whole?: boolean; steps?: ModelStep[]; says?: string[]; missing?: string[]; ask?: string }
+interface ModelOut { announce?: string; heard?: string; name?: string; icon?: string; whole?: boolean; steps?: ModelStep[]; says?: string[]; missing?: string[]; ask?: string }
 
 const SCHEMA = {
   type: "OBJECT",
@@ -62,6 +64,7 @@ const SCHEMA = {
       volume: { type: "NUMBER", description: "For play: volume 0 to 100, only if the person asked for one." },
     }, required: ["handle", "do"] } },
     says: { type: "ARRAY", items: { type: "STRING" }, description: "One or two short commands the household would naturally say to a host to get this, lower case, as an instruction, naming the room when the scene is for one room: \"play country in the living room\", \"movie time in the family room\", \"lock up for the night\". Never just the scene's name: that always works already." },
+    announce: { type: "STRING", description: "Only if the person asked for something to be said or announced when the scene runs: the words to say, as a short sentence (\"Dinner is ready. Come to the kitchen.\"). Otherwise empty." },
     missing: { type: "ARRAY", items: { type: "STRING" }, description: "Things the person asked for that this home has nothing for, each in a few plain words." },
     ask: { type: "STRING", description: "One short question, only when something essential cannot be told (which of two TVs). Otherwise empty." },
   },
@@ -78,6 +81,7 @@ You are given THE HOUSE (every thing a scene can set, with a handle, its room, a
 - A TV or TV box: "on", "off", or "input" with one of ITS OWN listed inputs or apps. To watch a box (Apple TV, PlayStation), switch the TV to the input that box is on if the list shows one, and switch the box on.
 - A speaker: "play" with the music as the person named it, or "stop". Do not invent music they did not ask for.
 - SiriusXM, Spotify, Amazon Music and radio are where music comes from, not things in the house: never call them missing. Put a named service in "from".
+- The home can say something aloud on its phones and tablets ("announce that dinner is ready", "tell everyone the movie is starting"): put the words in "announce". That is not a thing in THE HOUSE and is never missing.
 - A door: "lock" only. Never unlock a door or open a garage: if asked, leave it out and say so in "missing".
 - A light: "on", "off", or "dim" with a level.
 - If they ask for something THE HOUSE has nothing for, leave it out and name it in "missing".
@@ -106,7 +110,7 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
   const house = [...byHandle].map(([h, t]) => `[${h}] ${label(t.d, t.c)} (in ${roomName(t.d)}): ${can(t.c)}`).join("\n") || "(nothing a scene can set has been added yet)";
 
   const started = ask.room ? rooms.find((r) => r.id === ask.room)?.name : undefined;
-  const beforeText = ask.before ? `\n\nDRAFT SO FAR\nName: ${ask.before.name}\nAsked for so far: ${ask.before.said.map((s) => `"${s}"`).join("; ")}\nSteps: ${JSON.stringify(ask.before.steps.map((s) => ({ handle: handleFor(s.id), do: s.action === "brightness" ? "dim" : s.action === "pause" ? "stop" : s.action === "play" && s.item?.kind === "input" ? "input" : s.action, ...(s.action === "brightness" ? { level: s.value } : {}), ...(s.item ? (s.item.kind === "input" ? { input: s.item.title } : { music: s.item.title, ...(s.value !== undefined ? { volume: s.value } : {}) }) : {}) })).filter((s) => s.handle))}` : "";
+  const beforeText = ask.before ? `\n\nDRAFT SO FAR\nName: ${ask.before.name}\nAsked for so far: ${ask.before.said.map((s) => `"${s}"`).join("; ")}${ask.before.announce ? `\nAnnounces: "${ask.before.announce}"` : ""}\nSteps: ${JSON.stringify(ask.before.steps.map((s) => ({ handle: handleFor(s.id), do: s.action === "brightness" ? "dim" : s.action === "pause" ? "stop" : s.action === "play" && s.item?.kind === "input" ? "input" : s.action, ...(s.action === "brightness" ? { level: s.value } : {}), ...(s.item ? (s.item.kind === "input" ? { input: s.item.title } : { music: s.item.title, ...(s.value !== undefined ? { volume: s.value } : {}) }) : {}) })).filter((s) => s.handle))}` : "";
   const parts: unknown[] = [{ text: `THE HOUSE\nRooms: ${rooms.map((r) => r.name).join(", ") || "none"}\n${house}\n\nThe person started from: ${started ?? "the whole home"}.${beforeText}\n\n${ask.audio ? "What they said is the recording that follows." : `What they said: "${String(ask.text ?? "").slice(0, 1200)}"`}` }];
   if (ask.audio) parts.push({ inlineData: { mimeType: "audio/wav", data: ask.audio } });
 
@@ -165,6 +169,7 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     rooms: touched, whole: !!out.whole,
     steps,
     says: (out.says ?? []).map((x) => String(x).toLowerCase().trim().slice(0, 60)).filter(Boolean).slice(0, 2),
+    announce: String(out.announce ?? ask.before?.announce ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
     missing: [...new Set(missing)],
     ask: String(out.ask ?? "").slice(0, 200),
   };

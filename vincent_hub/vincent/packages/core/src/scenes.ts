@@ -23,6 +23,8 @@ export interface Scene {
   rooms?: string[];
   icon: string;
   steps: ControlRequest[];
+  /** Something said aloud, in the host's voice, on the home's phones and tablets when it runs. `to` = the ones it is said on (device ids); empty = all of them. Heard where Vincent is open. */
+  announce?: { text: string; to: string[] };
   /** When it runs by itself, if it does. */
   when?: SceneWhen;
   /** What the household says to a host to run it, beyond its name: "load up PlayStation". */

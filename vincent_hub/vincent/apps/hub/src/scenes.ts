@@ -29,6 +29,13 @@ export function cleanWhen(raw: any): SceneWhen | undefined {
   return { on: !!raw.on && days.length > 0 && (raw.at !== "event" || !!event), at, time, offset, days, ...(event ? { event } : {}), ...(between ? { between } : {}), ...(event && raw.dark === true ? { dark: true } : {}) };
 }
 
+/** A scene's announcement as the app sent it: the words, and the phones and tablets it is said on (none named = all). */
+export function cleanAnnounce(raw: any): { text: string; to: string[] } | undefined {
+  const text = String(raw?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!text) return undefined;
+  return { text, to: (Array.isArray(raw.to) ? raw.to : []).map((x: unknown) => String(x).slice(0, 40)).filter(Boolean).slice(0, 40) };
+}
+
 /** Keeps only steps a scene is allowed to hold, one per control. */
 export function cleanSteps(raw: unknown): ControlRequest[] {
   const seen = new Set<string>(), out: ControlRequest[] = [];

@@ -62,6 +62,7 @@ import { Intercom } from "./intercom.ts";
 import { HouseLine } from "./houseline.ts";
 import { Talk, TalkRefusal, type TalkDeps } from "./talk.ts";
 import { draftScene } from "./scenedraft.ts";
+import { speak } from "./speak.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Apple } from "./apple.ts";
@@ -74,7 +75,7 @@ import { Network } from "./network.ts";
 import { erase, erasePreview, report } from "./upkeep.ts";
 import { MatterKeeper } from "./matter.ts";
 import { changes } from "./changes.ts";
-import { Scenes, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
+import { Scenes, cleanAnnounce, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
 import { store } from "./store.ts";
 import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
@@ -96,6 +97,14 @@ const isOffScene = (x: Scene) => x.auto === "off" || (x.id === "everything-off" 
 const offSteps = (x: Scene, all: Device[]) => { const out = new Set(x.except ?? []), own = x.auto === "off" ? x.steps : []; return [...everythingOff(all).filter((a) => !out.has(a.id) && !own.some((o) => o.id === a.id)), ...own]; };
 const scenesNow = async (): Promise<Scene[]> => { const list = store.scenes(); if (!list.some(isOffScene)) return list; const all = await devices.all(); return list.map((x) => (isOffScene(x) ? { ...x, auto: "off" as const, steps: offSteps(x, all) } : x)); };
 const intercom = new Intercom((id) => store.rooms().find((r) => r.id === id)?.name ?? "");
+/** A scene's announcement: its words, in the home's host's voice, on the phones and tablets it names (where Vincent is open). */
+function sceneSays(s: { name: string; announce?: { text: string; to: string[] } }): void {
+  if (!s.announce?.text) return;
+  const who = CHARACTERS.find((c) => c.id === store.character) ?? CHARACTERS[0], v = store.voices[who.id];
+  speak(s.announce.text, v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id))
+    .then(({ wav, seconds }) => { const n = intercom.say(who.name, s.announce!.to, wav, "audio/wav", seconds + 1); console.log(`[scenes] "${s.name}" announced on ${n} screen(s)`); })
+    .catch((e: Error) => console.log(`[scenes] "${s.name}" could not announce: ${e.message}`));
+}
 new HouseLine(intercom, () => store.rooms()); // one home only; off unless given that house's address
 const place = new Place(ha);
 const lists = new Lists(ha);
@@ -243,6 +252,7 @@ setInterval(async () => {
       if (!hit || !whenAllows(s.when!, now, zone, sunTimes()) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
       triggerRan.set(s.id, now);
       changes.add("Vincent", `Ran "${s.name}": ${whenWords(s.when!).replace(/^When /, "")}`, "scenes");
+      sceneSays(s);
       scenes.run(s.steps)
         .then((r) => console.log(`[scenes] "${s.name}" ran (${whenWords(s.when!)}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`))
         .catch((e: Error) => console.log(`[scenes] "${s.name}" did not run when set off: ${e.message}`));
@@ -281,6 +291,7 @@ setInterval(async () => {
     if (!whenDue(s.when, now, zone, sunTimes()) || store.sceneRan(s.id) === today) continue;
     store.setSceneRan(s.id, today);
     changes.add("Vincent", `Ran "${s.name}" on its schedule`, "scenes");
+    sceneSays(s);
     scenes.run(s.steps)
       .then((r) => console.log(`[scenes] "${s.name}" ran on its schedule (${whenWords(s.when!)}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`))
       .catch((e: Error) => console.log(`[scenes] "${s.name}" did not run on its schedule: ${e.message}`));
@@ -620,7 +631,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const deps: TalkDeps = {
       house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "" }),
       control: (r) => devices.control(r),
-      runScene: async (scene, allowed) => { const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
+      runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
       music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
       setTimer: (seconds, name) => store.addTimer({ seconds, name, by: me.person || me.name, made: me.id }),
       stopTimer: (id) => { store.removeTimer(id); },
@@ -665,8 +676,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   // Scenes are everyday use: anyone in the house runs, makes and changes them.
   if (m === "POST" && path === "/api/scenes/run") {
     const b = await body(req);
-    const steps = b.id ? (await scenesNow()).find((x) => x.id === b.id)?.steps : cleanSteps(b.steps);
+    const saved = b.id ? (await scenesNow()).find((x) => x.id === b.id) : undefined;
+    const steps = b.id ? saved?.steps : cleanSteps(b.steps);
     if (!steps) return json(res, 404, { error: "That scene is gone." });
+    // What it says aloud: the saved scene's, or (trying one out before saving) what was sent with it.
+    const says_ = saved?.announce ?? (b.id ? undefined : cleanAnnounce(b.announce));
+    if (says_) sceneSays({ name: saved?.name ?? "A scene being tried", announce: says_ });
     // The owner's rules hold inside a scene too: the parts this device may not control are left out.
     const all = await devices.all(), kindOfStep = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? "";
     const allowed = steps.filter((st) => !barred(kindOfStep(st.id)));
@@ -683,7 +698,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (me.deny.includes("talk")) return json(res, 403, { code: "rule", error: "This device is not allowed to talk to the host. The home's owner can change that in Settings." });
     const text = String(b.text ?? "").trim(), audio = typeof b.audio === "string" && /^[A-Za-z0-9+/=]+$/.test(b.audio) ? b.audio : "";
     if (!text && !audio) return json(res, 400, { error: "Say or type what the scene should do." });
-    const before = b.before && typeof b.before === "object" ? { said: (Array.isArray(b.before.said) ? b.before.said : []).map((x: unknown) => String(x).slice(0, 600)).slice(-6), name: String(b.before.name ?? "").slice(0, 30), icon: sceneIcon(b.before.icon), steps: cleanSteps(b.before.steps), says: cleanSays(b.before.says) } : undefined;
+    const before = b.before && typeof b.before === "object" ? { said: (Array.isArray(b.before.said) ? b.before.said : []).map((x: unknown) => String(x).slice(0, 600)).slice(-6), name: String(b.before.name ?? "").slice(0, 30), icon: sceneIcon(b.before.icon), steps: cleanSteps(b.before.steps), says: cleanSays(b.before.says), announce: cleanAnnounce({ text: b.before.announce })?.text ?? "" } : undefined;
     try {
       const draft = await draftScene({ text, audio, room: String(b.room ?? ""), before }, {
         devices: () => devices.all(), rooms: () => store.rooms(), deny: me.deny, device: me.id,
@@ -703,7 +718,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     // A scene for several rooms: kept with the rooms it is for, and shown in each.
     const rooms = !room && Array.isArray(b.rooms) ? [...new Set((b.rooms as unknown[]).map(String))].filter((id) => store.rooms().some((r) => r.id === id)) : [];
     const steps = cleanSteps(b.steps);
-    if (!steps.length) return json(res, 400, { error: "A scene needs at least one thing to set." });
+    const announce = cleanAnnounce(b.announce);
+    if (!steps.length && !announce) return json(res, 400, { error: "A scene needs at least one thing to set, or something to say." });
     // Everything off stays the home's own when it is changed: only what was taken out, set differently or added is kept, so later devices still join it.
     const was = b.id ? store.scenes().find((x) => x.id === String(b.id)) : undefined;
     let keep = steps, off: { auto?: "off"; except?: string[] } = {};
@@ -712,7 +728,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       keep = steps.filter((st) => !auto.some((a) => a.id === st.id && a.action === st.action));
       off = { auto: "off", except: auto.filter((a) => !steps.some((st) => st.id === a.id)).map((a) => a.id) };
     }
-    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
+    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, announce, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
     if (!id) return json(res, 404, { error: "That scene is gone." });
     { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${sc.rooms?.length ? sc.rooms.map((x) => roomWord(x)).join(" and ") : roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
     // A schedule set for a moment that has only just passed starts tomorrow; it does not fire the instant it is saved.
