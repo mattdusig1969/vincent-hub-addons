@@ -52,6 +52,29 @@ export async function tvAnswers(entry: string): Promise<{ host: string; on: bool
   return host ? { host, on: await answers(host) } : undefined;
 }
 
+/**
+ * Where a television is now, by its hardware address: a router can hand a TV a new address, and Home Assistant goes on
+ * knocking at the old one. The network's own table is read first; if the TV is not in it, every address on the hub's
+ * networks is knocked on once (which fills the table) and it is read again.
+ */
+export async function findTv(macs: (string | undefined)[]): Promise<string | undefined> {
+  const want = new Set(macs.filter((m): m is string => !!m && MAC.test(m)).map((m) => m.toLowerCase().replace(/-/g, ":")));
+  if (!want.size) return undefined;
+  const look = async () => { for (const [ip, mac] of await neighbours()) if (want.has(mac)) return ip; return undefined; };
+  const known = await look();
+  if (known) return known;
+  const hosts: string[] = [];
+  for (const nets of Object.values(networkInterfaces()) as { family: string; internal: boolean; address: string; netmask: string }[][]) for (const n of nets ?? []) {
+    if (n.family !== "IPv4" || n.internal) continue;
+    const ip = n.address.split(".").map(Number), mask = n.netmask.split(".").map(Number);
+    const base = ip.map((b, i) => b & mask[i]), size = mask.reduce((t, b) => t * (256 - b), 1);
+    if (size > 1024) continue; // a network too large to walk
+    for (let k = 1; k < size - 1; k++) hosts.push([base[0], base[1], base[2] + Math.floor(k / 256), base[3] + (k % 256)].join("."));
+  }
+  for (let i = 0; i < hosts.length; i += 128) await Promise.all(hosts.slice(i, i + 128).map((h) => answers(h)));
+  return look();
+}
+
 let learnedAt = 0;
 /** Notes the hardware address of each TV that is on right now. Cheap, and asked at most every few minutes. */
 export async function learnTvs(): Promise<void> {

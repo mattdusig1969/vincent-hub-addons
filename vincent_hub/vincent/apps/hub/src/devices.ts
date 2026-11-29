@@ -7,7 +7,7 @@
  */
 import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
-import { learnTvs, tvAnswers, wakeTv } from "./tvpower.ts";
+import { findTv, learnTvs, tvAnswers, wakeTv } from "./tvpower.ts";
 import type { AddResult, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
@@ -329,7 +329,19 @@ export class Devices {
       if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < 3 * 60_000) continue;
       const tv = await tvAnswers(ref.entry).catch(() => undefined);
       if (!tv) continue;
-      if (!tv.on) { console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off, or its address has changed`); this.reconnected.set(ref.entry, Date.now()); continue; }
+      if (!tv.on) {
+        this.reconnected.set(ref.entry, Date.now());
+        // Nothing at the address Home Assistant has for it. The router may have given the TV a new one: it is looked for by
+        // its hardware address, and if it answers somewhere else, its setup is pointed there (Home Assistant checks it is the same TV).
+        const now = await findTv([store.tvMac(ref.entry), ref.mac]).catch(() => undefined);
+        if (!now || now === tv.host) { console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off`); continue; }
+        try {
+          const flow = await this.ha.rest("POST", "/config/config_entries/flow", { handler: "webostv", entry_id: ref.entry, show_advanced_options: false }) as { flow_id?: string; type?: string };
+          const done = flow?.flow_id && flow.type === "form" ? await this.ha.rest("POST", `/config/config_entries/flow/${flow.flow_id}`, { host: now }) as { type?: string; reason?: string } : undefined;
+          console.log(`[tv] ${ref.entityId} moved from ${tv.host} to ${now}: ${done?.reason === "reconfigure_successful" ? "its setup now points there" : `its setup could not be moved (${done?.reason ?? done?.type ?? "no answer"})`}`);
+        } catch (e) { console.log(`[tv] ${ref.entityId} moved from ${tv.host} to ${now}, but its setup could not be moved: ${(e as Error).message}`); }
+        continue;
+      }
       const back = await this.reconnect(ref.entry, ref.entityId, `answers at ${tv.host} but shows as unreachable`).catch(() => false);
       console.log(`[tv] ${ref.entityId} ${back ? "is back" : "is still unreachable after connecting afresh: it may be asking to be paired again on its screen"}`);
     }
