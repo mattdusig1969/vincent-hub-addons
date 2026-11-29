@@ -7,10 +7,9 @@
  * left alone until its speaker next goes quiet and starts again. The card's buttons are ordinary
  * POST /api/control calls made by the app.
  *
- * Apple only takes these messages from someone holding the app's push key. For now that key is a setting of
- * the hub service (`push_key`, `push_key_id`), like the picture key; when this is sold it moves to a service
- * of ours, so the key is on no hub. `send()` is the one place that changes. With no key, phones still
- * register and nothing is sent.
+ * Apple only takes these messages from someone holding the app's push key. That key is on no hub: Vincent's
+ * service holds it and sends for every home (cloud.ts `applePush`). A developer's hub given a key of its own in
+ * its settings (`push_key`, `push_key_id`) talks to Apple directly instead.
  *
  * The names in `Content` are a contract with ios/Shared/NowPlayingActivity.swift: change both together.
  */
@@ -20,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Device, Room } from "../../../packages/core/src/index.ts";
 import { dir } from "./store.ts";
+import { applePush } from "./cloud.ts";
 
 const TICK_MS = 3000;
 const END_AFTER_MS = 15 * 60_000;
@@ -108,9 +108,15 @@ export class NowPlaying {
   }
 
   /** One message to Apple. The one place to change when the key moves off the hub to a service of ours. */
+  private serviceQuietUntil = 0;
   private send(env: Env, token: string, payload: object, priority: 5 | 10): Promise<{ status: number; reason?: string }> {
     const k = this.credentials();
-    if (!k) return Promise.resolve({ status: 0, reason: "no push key" });
+    // No key of its own (every home but a developer's): Vincent's service holds it and sends for us.
+    // When the service cannot be asked, it is left alone for a few minutes instead of asked every tick.
+    if (!k) {
+      if (Date.now() < this.serviceQuietUntil) return Promise.resolve({ status: 0, reason: "service resting" });
+      return applePush(env, token, payload, priority).then((r) => { if (r.status === 0) this.serviceQuietUntil = Date.now() + 5 * 60_000; return r; });
+    }
     return new Promise((resolve) => {
       let done = false;
       const finish = (r: { status: number; reason?: string }) => { if (!done) { done = true; resolve(r); } };
@@ -143,7 +149,7 @@ export class NowPlaying {
     }
     this.recent.unshift({ at: new Date().toISOString(), phone: phone.slice(0, 6), event, status: last.status, reason: last.reason });
     this.recent.length = Math.min(this.recent.length, 30);
-    if (last.status !== 200 && last.reason !== "no push key") console.log(`[nowplaying] ${event} for ${phone.slice(0, 6)} refused: ${last.status} ${last.reason ?? ""}`);
+    if (last.status !== 200 && last.reason !== "service resting") console.log(`[nowplaying] ${event} for ${phone.slice(0, 6)} refused: ${last.status} ${last.reason ?? ""}`);
     else if (last.status === 200 && event !== "update") console.log(`[nowplaying] ${event} sent to ${phone.slice(0, 6)}`);
     return last.status === 200 ? 200 : last.reason === "Unregistered" || last.reason === "ExpiredToken" ? 410 : last.status;
   }
@@ -202,7 +208,7 @@ export class NowPlaying {
   }
 
   private async tick() {
-    if (!Object.keys(this.regs).length || !this.credentials()) return;
+    if (!Object.keys(this.regs).length) return;
     const { devices, rooms, phones } = await this.house();
     const now = Date.now(), secs = Math.floor(now / 1000);
     let dirty = false;
