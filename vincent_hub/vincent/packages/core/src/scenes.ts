@@ -33,6 +33,38 @@ export interface Scene {
   except?: string[];
 }
 
+/**
+ * A thing to say that would run this scene, worked out from what it does: "play the highway in the kitchen",
+ * "watch apple tv in the family room", "lights off in the office". "" when nothing better than its name comes to mind.
+ */
+export function suggestSays(scene: { name: string; room: string; rooms?: string[]; steps: ControlRequest[] }, devices: Device[], rooms: Room[]): string {
+  const where = scene.room ? rooms.find((r) => r.id === scene.room)?.name : scene.rooms?.length ? undefined : "";
+  const inRoom = where ? ` in the ${where.toLowerCase()}` : "";
+  const control = (id: string) => { for (const d of devices) { const c = d.controls.find((x) => x.id === id); if (c) return c; } return undefined; };
+  const tidy = (t: string) => t.toLowerCase().replace(/["“”().,:]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+  const music = scene.steps.find((s) => s.action === "play" && s.item && s.item.kind !== "input");
+  const screen = scene.steps.find((s) => s.action === "play" && s.item?.kind === "input");
+  let said = "";
+  if (music) {
+    // The name often says it better than the station does ("Country Music" for a scene playing The Highway).
+    const named = tidy(scene.name).replace(/\b(music|scene|time|playlist)\b/g, "").trim();
+    const title = tidy(music.item!.title);
+    said = `play ${named && named.length > 2 && !/^(play|listen)/.test(named) ? named : title}${inRoom}`;
+  } else if (screen) {
+    const title = tidy(screen.item!.title);
+    said = `${/playstation|xbox|nintendo|switch|game/.test(title) ? "play" : "watch"} ${title.replace(/^hdmi.*$/, tidy(scene.name))}${inRoom}`;
+  } else {
+    const acts = scene.steps.map((s) => ({ s, c: control(s.id) })).filter((x) => x.c);
+    const lights = acts.filter((x) => x.c!.kind === "light");
+    if (acts.length && lights.length === acts.length) {
+      const off = lights.every((x) => x.s.action === "off"), dim = lights.every((x) => x.s.action === "brightness" && (x.s.value ?? 100) <= 40);
+      said = `${off ? "lights off" : dim ? "dim the lights" : "lights on"}${inRoom}`;
+    } else if (acts.length && acts.every((x) => x.c!.kind === "lock")) said = "lock the doors";
+  }
+  said = said.replace(/\s+/g, " ").trim();
+  return said && said !== tidy(scene.name) ? said : "";
+}
+
 /** What was typed as the things to say, tidied: a few short phrases. */
 export const cleanSays = (v: unknown): string[] =>
   (Array.isArray(v) ? v : String(v ?? "").split(/[,\n]/)).map((x) => String(x).replace(/["“”]/g, "").replace(/^\s*(hey|ok|okay)\s+\w+\s+/i, "").trim().slice(0, 60)).filter((x) => x && !/^(hey|ok|okay)\s+\w+$/i.test(x)).slice(0, 4);

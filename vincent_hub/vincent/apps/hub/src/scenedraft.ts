@@ -61,7 +61,7 @@ const SCHEMA = {
       input: { type: "STRING", description: "For input: one of that TV's or box's listed inputs or apps, exactly as listed." },
       volume: { type: "NUMBER", description: "For play: volume 0 to 100, only if the person asked for one." },
     }, required: ["handle", "do"] } },
-    says: { type: "ARRAY", items: { type: "STRING" }, description: "One or two short things the household might say to a host to run it, lower case: \"movie time\"." },
+    says: { type: "ARRAY", items: { type: "STRING" }, description: "One or two short commands the household would naturally say to a host to get this, lower case, as an instruction, naming the room when the scene is for one room: \"play country in the living room\", \"movie time in the family room\", \"lock up for the night\". Never just the scene's name: that always works already." },
     missing: { type: "ARRAY", items: { type: "STRING" }, description: "Things the person asked for that this home has nothing for, each in a few plain words." },
     ask: { type: "STRING", description: "One short question, only when something essential cannot be told (which of two TVs). Otherwise empty." },
   },
