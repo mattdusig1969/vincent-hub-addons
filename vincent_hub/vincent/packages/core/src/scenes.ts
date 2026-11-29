@@ -450,14 +450,16 @@ export function stepHolds(step: ControlRequest, c: Control): boolean {
 
 /** True while the room is exactly how the scene sets it (things that are not answering are left out of the count). */
 export function sceneHolds(scene: Pick<Scene, "steps">, devices: Device[]): boolean {
-  let seen = 0;
+  // Only a scene that leaves something going can be "on". One that just turns things off, stops, closes or locks is
+  // never shown lit: "everything is off" is not something that is on, and it would light up beside whatever is.
+  let going = 0;
   for (const s of scene.steps) {
     const p = find(devices, s.id);
     if (!p || !p.c.available) continue;
     if (!stepHolds(s, p.c)) return false;
-    seen++;
+    if (!["off", "pause", "close", "lock"].includes(s.action)) going++;
   }
-  return seen > 0;
+  return going > 0;
 }
 
 /** Can a scene set this control at all? Thermostats and cameras are not for scenes (yet). */
