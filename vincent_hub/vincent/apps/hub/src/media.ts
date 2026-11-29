@@ -18,6 +18,7 @@ import { browseRaw, playServiceStream, serviceTemplate, speakerContext, unescape
 import { SmapiService, type SmapiItem } from "./smapi.ts";
 import { lineupGroups, SxmLineup } from "./sxm.ts";
 import { dir } from "./store.ts";
+import { appLogos } from "./applogos.ts";
 import type { MediaGroup, MediaItem, MediaSources, ServiceStatus } from "../../../packages/core/src/index.ts";
 
 /** Sonos's own numbers for the services Vincent knows how to show. */
@@ -177,7 +178,8 @@ export class Media {
       out.spotify = !!(await this.devices.anyHost("sonos").catch(() => undefined)); // the Spotify catalogue is read through a Sonos
       out.amazon = AMAZON_PICKS.map((g) => ({ label: g.label, items: g.picks.map((name): MediaItem => ({ kind: "amazon", id: name, title: name, subtitle: "Amazon Music" })) }));
     } else {
-      out.inputs = list.map((x) => ({ kind: "input", id: x, title: x }));
+      const logos = await appLogos(list).catch(() => ({} as Record<string, string>));
+      out.inputs = list.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
     }
     return out;
   }
