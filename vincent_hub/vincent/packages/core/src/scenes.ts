@@ -114,7 +114,7 @@ export interface SceneWhen {
 }
 /** What a watched thing does to set a scene off. */
 export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding";
-const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees movement", ding: "is rung" };
+const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung" };
 export const triggerWords = (to: TriggerTo): string => TRIGGER_WORDS[to] ?? "";
 export const isTriggerTo = (v: unknown): v is TriggerTo => typeof v === "string" && v in TRIGGER_WORDS;
 /** What each kind of thing can do that a scene can wait for. */
