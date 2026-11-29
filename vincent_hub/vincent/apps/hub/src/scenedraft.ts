@@ -160,7 +160,7 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
   const touched = [...new Set(steps.map((s) => devices.find((d) => d.controls.some((c) => c.id === s.id))?.rooms[0]).filter((x): x is string => !!x))];
   return {
     heard: String(out.heard ?? ask.text ?? "").slice(0, 600),
-    name: String(out.name ?? ask.before?.name ?? "").trim().slice(0, 30),
+    name: String(out.name ?? ask.before?.name ?? "").trim().replace(/[.!,;:]+$/, "").slice(0, 30),
     icon: out.icon && out.icon in SCENE_ICONS ? out.icon : ask.before?.icon ?? "spark",
     rooms: touched, whole: !!out.whole,
     steps,

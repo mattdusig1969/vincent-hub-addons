@@ -12,14 +12,14 @@ import type { Control, ControlRequest, Device, Room } from "./index.ts";
 /** A scene's room when it is for the whole home. */
 export const WHOLE_HOME = "";
 /** Whether a scene shows in this room's row: the room's own, or one made for several rooms that include it. */
-export const sceneIn = (s: { room: string; rooms?: string[] }, room: string): boolean => s.room === room || (room !== WHOLE_HOME && !!s.rooms?.includes(room));
+export const sceneIn = (s: { room: string; rooms?: string[] }, room: string): boolean => (s.rooms?.length ? room !== WHOLE_HOME && s.rooms.includes(room) : s.room === room);
 
 export interface Scene {
   id: string;
   name: string;
   /** Room id, or WHOLE_HOME. */
   room: string;
-  /** A scene for several rooms names them here (room ids), and its `room` is WHOLE_HOME. It shows in each of those rooms. */
+  /** A scene for several rooms names them here (room ids), and its `room` is WHOLE_HOME. It shows in each of those rooms, and not under the whole home. */
   rooms?: string[];
   icon: string;
   steps: ControlRequest[];
@@ -31,6 +31,30 @@ export interface Scene {
   auto?: "off";
   /** For an "off" scene: the things the household took out of it. Everything else in the home, now and later, is still switched off. */
   except?: string[];
+}
+
+/** A name for a scene, worked out from what it does and where: "Watch YouTube", "Dinner Jazz", "Movie Night", "Kitchen Off". */
+export function suggestName(scene: { room: string; rooms?: string[]; steps: ControlRequest[] }, devices: Device[], rooms: Room[]): string {
+  const where = scene.room ? rooms.find((r) => r.id === scene.room)?.name ?? "" : "";
+  const control = (id: string) => { for (const d of devices) { const c = d.controls.find((x) => x.id === id); if (c) return c; } return undefined; };
+  const acts = scene.steps.map((s) => ({ s, c: control(s.id) })).filter((x): x is { s: ControlRequest; c: Control } => !!x.c);
+  if (!acts.length) return "";
+  const title = (t: string) => t.replace(/\s+/g, " ").trim().replace(/\b[a-z]/g, (m) => m.toUpperCase()).slice(0, 30).trim();
+  const lights = acts.filter((x) => x.c.kind === "light" || x.c.kind === "switch");
+  const low = lights.length > 0 && lights.every((x) => x.s.action === "off" || (x.s.action === "brightness" && (x.s.value ?? 100) <= 45));
+  const app = acts.find((x) => x.s.action === "play" && x.s.item?.kind === "input");
+  const tvOn = acts.find((x) => x.c.kind === "media" && isScreen(x.c) && (x.s.action === "on" || x.s.action === "play"));
+  const music = acts.find((x) => x.s.action === "play" && x.s.item && x.s.item.kind !== "input");
+  if (tvOn && low) return "Movie Night";
+  if (app) return title(`${/playstation|xbox|nintendo|switch|game/i.test(app.s.item!.title) ? "Play" : "Watch"} ${app.s.item!.title}`);
+  if (tvOn) return title(where ? `${where} TV` : "TV On");
+  if (music) return title(music.s.item!.title);
+  const allOff = acts.every((x) => x.s.action === "off" || x.s.action === "pause" || x.s.action === "lock" || x.s.action === "close");
+  if (allOff && acts.some((x) => x.s.action === "lock") && acts.length > 2) return where ? title(`${where} Good Night`) : "Good Night";
+  if (acts.every((x) => x.c.kind === "lock")) return "Lock Up";
+  if (allOff) return title(where ? `${where} Off` : "Everything Off");
+  if (lights.length === acts.length) return title(`${where ? `${where} ` : ""}${low ? "Low Lights" : "Lights On"}`);
+  return "";
 }
 
 /**
@@ -71,7 +95,10 @@ export const cleanSays = (v: unknown): string[] =>
 /** A scene's schedule: a time of day, or the sun, on chosen days. */
 export interface SceneWhen {
   on: boolean;
-  at: "time" | "sunrise" | "sunset";
+  /** "event" = when something in the house happens (a door opens, a lock is unlocked), on the chosen days. */
+  at: "time" | "sunrise" | "sunset" | "event";
+  /** For at = "event": the thing watched (control id), what it must do, and its name as it was when chosen. */
+  event?: { id: string; to: TriggerTo; name: string };
   /** "HH:MM", 24-hour, for at = "time". */
   time: string;
   /** Minutes after (or, negative, before) the sun, for at = "sunrise" / "sunset". */
@@ -79,6 +106,34 @@ export interface SceneWhen {
   /** Days of the week it runs, 0 = Sunday. */
   days: number[];
 }
+/** What a watched thing does to set a scene off. */
+export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding";
+const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees movement", ding: "is rung" };
+export const triggerWords = (to: TriggerTo): string => TRIGGER_WORDS[to] ?? "";
+export const isTriggerTo = (v: unknown): v is TriggerTo => typeof v === "string" && v in TRIGGER_WORDS;
+/** What each kind of thing can do that a scene can wait for. */
+export function triggerChoices(c: Control): TriggerTo[] {
+  switch (c.kind) {
+    case "cover": return ["open", "closed"];
+    case "lock": return ["unlocked", "locked"];
+    case "light": case "switch": return ["on", "off"];
+    case "camera": return ["motion", "ding"];
+    default: return [];
+  }
+}
+/** How a watched thing stands now, as one word: a scene is set off when this becomes what it waits for. A camera's is its latest event and when. */
+export function triggerState(c: Control): string {
+  switch (c.kind) {
+    case "cover": return c.open ? "open" : "closed";
+    case "lock": return c.locked ? "locked" : "unlocked";
+    case "light": case "switch": return c.on ? "on" : "off";
+    case "camera": return c.event ? `${c.event.kind}@${c.event.at}` : "";
+    default: return "";
+  }
+}
+/** Whether a schedule's days include today, by the home's own clock. */
+export const whenToday = (when: SceneWhen, now: number, zone: string): boolean => when.days.includes(local(now, zone).day);
+
 /** The next sunrise and sunset at the home (ISO times). */
 export interface SunTimes { rise: string; set: string }
 
@@ -485,6 +540,7 @@ function local(at: number, zone: string): { day: number; minutes: number; key: s
 
 /** The moment a schedule falls on the home's day that holds `at`. Undefined when the sun's times are not known. */
 function dueOn(when: SceneWhen, at: number, zone: string, sun?: SunTimes): number | undefined {
+  if (when.at === "event") return undefined; // not a time of day: the hub watches for it
   const here = local(at, zone);
   if (when.at === "time") {
     const [h, m] = when.time.split(":").map(Number);
@@ -523,6 +579,7 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function whenWords(when: SceneWhen): string {
   const d = [...new Set(when.days)].sort();
   const days = d.length === 7 ? "Every day" : d.join() === "1,2,3,4,5" ? "Weekdays" : d.join() === "0,6" ? "Weekends" : d.map((n) => DAY_NAMES[n]).join(", ");
+  if (when.at === "event") return when.event ? `When ${when.event.name} ${triggerWords(when.event.to)}${d.length === 7 ? "" : `, ${days.toLowerCase()}`}` : "When something happens";
   if (when.at === "time") {
     const [h, m] = when.time.split(":").map(Number);
     return `${days} at ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;

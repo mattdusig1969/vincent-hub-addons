@@ -80,7 +80,7 @@ import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { dayKey, whenDue, whenWords, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { dayKey, whenDue, whenWords, whenToday, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -223,6 +223,33 @@ setInterval(async () => {
     await ha.service("update", "install", entity);
   } catch (e) { console.log(`[hub] could not update itself: ${(e as Error).message}`); }
 }, 2 * 60_000);
+// Scenes set off by something happening (a door opens, a lock is unlocked, the doorbell is rung). Looked at every two
+// seconds while any scene waits for one: a scene runs when its thing BECOMES what it waits for, on the days chosen, and
+// not again within a minute (so one that switches its own trigger cannot run round in a circle).
+const triggerWas = new Map<string, string>(), triggerRan = new Map<string, number>();
+setInterval(async () => {
+  if (!ha.connected || !store.setUp) return;
+  try {
+    const waiting = (await scenesNow()).filter((s) => s.when?.on && s.when.at === "event" && s.when.event);
+    if (!waiting.length) { triggerWas.clear(); return; }
+    const all = await devices.all(), now = Date.now(), zone = store.place?.timeZone || ha.timeZone;
+    const state = new Map<string, string>();
+    for (const d of all) for (const c of d.controls) if (waiting.some((s) => s.when!.event!.id === c.id) && c.available !== false) state.set(c.id, triggerState(c));
+    for (const s of waiting) {
+      const ev = s.when!.event!, cur = state.get(ev.id), was = triggerWas.get(ev.id);
+      if (cur === undefined || was === undefined || cur === was) continue;
+      // A camera's state is its latest event and when; anything else is the one word it waits for.
+      const hit = ev.to === "motion" || ev.to === "ding" ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
+      if (!hit || !whenToday(s.when!, now, zone) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
+      triggerRan.set(s.id, now);
+      changes.add("Vincent", `Ran "${s.name}": ${whenWords(s.when!).replace(/^When /, "")}`, "scenes");
+      scenes.run(s.steps)
+        .then((r) => console.log(`[scenes] "${s.name}" ran (${whenWords(s.when!)}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`))
+        .catch((e: Error) => console.log(`[scenes] "${s.name}" did not run when set off: ${e.message}`));
+    }
+    for (const [id, v] of state) triggerWas.set(id, v);
+  } catch { /* next time */ }
+}, 2000);
 const echoSame = new Map<string, { sig: string; since: number }>();
 let echoFresh = 0;
 /** Somebody's starred music changed (or whose device it is): every open app checks its own list at once. */
@@ -687,7 +714,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     }
     const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
     if (!id) return json(res, 404, { error: "That scene is gone." });
-    { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
+    { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${sc.rooms?.length ? sc.rooms.map((x) => roomWord(x)).join(" and ") : roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
     // A schedule set for a moment that has only just passed starts tomorrow; it does not fire the instant it is saved.
     const zone = store.place?.timeZone || ha.timeZone;
     if (whenDue(cleanWhen(b.when), Date.now(), zone, sunTimes())) store.setSceneRan(id, dayKey(Date.now(), zone));
