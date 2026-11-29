@@ -178,8 +178,9 @@ export class Media {
       out.spotify = !!(await this.devices.anyHost("sonos").catch(() => undefined)); // the Spotify catalogue is read through a Sonos
       out.amazon = AMAZON_PICKS.map((g) => ({ label: g.label, items: g.picks.map((name): MediaItem => ({ kind: "amazon", id: name, title: name, subtitle: "Amazon Music" })) }));
     } else {
-      const logos = await appLogos(list).catch(() => ({} as Record<string, string>));
+      const { logos, waiting } = await appLogos(list).catch(() => ({ logos: {} as Record<string, string>, waiting: 0 }));
       out.inputs = list.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
+      if (waiting) out.logosWaiting = waiting;
     }
     return out;
   }

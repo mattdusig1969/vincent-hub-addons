@@ -175,6 +175,8 @@ export interface ServiceStatus {
 export interface MediaSources {
   favourites: { service: string; items: MediaItem[] }[];
   playlists: MediaItem[];
+  /** How many app logos the hub is still looking up: ask again in a little while for them. */
+  logosWaiting?: number;
   inputs: MediaItem[];
   /** False when internet radio is not available on this hub. */
   radio: boolean;

@@ -14,25 +14,48 @@ try { if (existsSync(FILE)) known = JSON.parse(readFileSync(FILE, "utf8")); } ca
 let dirty = false;
 
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/\+/g, "plus").replace(/[^a-z0-9]/g, "");
-const NOT_AN_APP = /^(hdmi|av|component|composite|usb|tv|live ?tv|antenna|cable|optical|line|input|source|airplay|home|settings)\b/i;
+const NOT_AN_APP = /^(hdmi|av|component|composite|usb|live ?tv|antenna|cable|optical|line|input|source|airplay|home|settings|search)\b/i;
+/** What a TV box calls an app, where that is not its name in the catalogue. */
+const ALIAS: Record<string, string> = { tv: "Apple TV", music: "Apple Music", "app store": "App Store", "tv provider": "" };
 
 async function lookUp(name: string): Promise<string> {
-  const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(name)}&entity=software&country=us&limit=5`, { signal: AbortSignal.timeout(4000) });
+  const term = ALIAS[name.trim().toLowerCase()] ?? name;
+  if (!term) return "";
+  const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=software&country=us&limit=5`, { signal: AbortSignal.timeout(6000) });
   if (!r.ok) throw new Error(String(r.status));
   const results = ((await r.json()) as { results?: { trackName?: string; artworkUrl100?: string }[] }).results ?? [];
-  const want = flat(name);
+  const want = flat(term);
   // The app whose name starts with what the TV calls it ("NBA" → "NBA: Live Games & Scores"), never a game that mentions it later.
-  const hit = results.find((x) => flat(x.trackName ?? "").startsWith(want)) ?? (want.length >= 4 ? results.find((x) => flat(x.trackName ?? "").includes(want)) : undefined);
+  // A whole word, too: "Sing" is not "Singing Monsters".
+  const whole = (t: string) => { const a = t.toLowerCase(), b = term.toLowerCase(); return a === b || (a.startsWith(b) && !/[a-z0-9]/.test(a[b.length])); };
+  const hit = results.find((x) => whole(x.trackName ?? "")) ?? (want.length >= 6 ? results.find((x) => flat(x.trackName ?? "").startsWith(want)) : undefined);
   return hit?.artworkUrl100?.replace(/\/100x100bb\./, "/120x120bb.") ?? "";
 }
 
-/** Logos for these names, as far as they are known within a couple of seconds; the rest are found for next time. */
-export async function appLogos(names: string[]): Promise<Record<string, string>> {
+// Apple's catalogue answers about twenty questions a minute and then refuses for a while, so the names are asked one
+// at a time in the background, a few seconds apart, and the list is shown with whatever is known so far.
+const queue: string[] = [];
+let running = false;
+async function work() {
+  if (running) return;
+  running = true;
+  while (queue.length) {
+    const n = queue[0];
+    try { known[n] = { url: await lookUp(n), at: Date.now() }; queue.shift(); dirty = true; }
+    catch { await new Promise((r) => setTimeout(r, 60_000)); continue; } // refused: wait a minute and ask again
+    if (dirty) { dirty = false; try { writeFileSync(FILE, JSON.stringify(known)); } catch { /* next time */ } }
+    await new Promise((r) => setTimeout(r, 3200));
+  }
+  running = false;
+}
+
+/** Logos for these names that are known now, and how many are still being looked up. */
+export async function appLogos(names: string[]): Promise<{ logos: Record<string, string>; waiting: number }> {
   const now = Date.now();
-  const ask = [...new Set(names)].filter((n) => !NOT_AN_APP.test(n.trim()) && (!known[n] || (!known[n].url && now - known[n].at > MISS_AGAIN_MS)));
-  const work = Promise.all(ask.slice(0, 40).map(async (n) => {
-    try { known[n] = { url: await lookUp(n), at: Date.now() }; dirty = true; } catch { /* asked again next time */ }
-  })).then(() => { if (dirty) { dirty = false; try { writeFileSync(FILE, JSON.stringify(known)); } catch { /* next time */ } } });
-  await Promise.race([work, new Promise((r) => setTimeout(r, 2500))]);
-  return Object.fromEntries(names.filter((n) => known[n]?.url).map((n) => [n, known[n].url]));
+  const want = [...new Set(names)].filter((n) => !NOT_AN_APP.test(n.trim()) && (!known[n] || (!known[n].url && now - known[n].at > MISS_AGAIN_MS)));
+  for (const n of want) if (!queue.includes(n)) queue.push(n);
+  void work();
+  // The first few usually arrive within a moment: wait that long, no longer.
+  for (let i = 0; i < 10 && want.some((n) => !known[n]); i++) await new Promise((r) => setTimeout(r, 250));
+  return { logos: Object.fromEntries(names.filter((n) => known[n]?.url).map((n) => [n, known[n].url])), waiting: want.filter((n) => queue.includes(n)).length };
 }
