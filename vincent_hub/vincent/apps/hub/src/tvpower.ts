@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { store } from "./store.ts";
+import { MAKERS } from "./oui.ts";
 
 const HA_DIR = process.env.VINCENT_HA_CONFIG ?? "/homeassistant";
 const MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
@@ -75,15 +76,36 @@ export async function findTv(macs: (string | undefined)[], walk = true): Promise
   return look();
 }
 
-let learnedAt = 0;
-/** Notes the hardware address of each TV that is on right now. Cheap, and asked at most every few minutes. */
-export async function learnTvs(): Promise<void> {
-  if (Date.now() - learnedAt < 5 * 60_000) return;
-  learnedAt = Date.now();
-  const hosts = await tvHosts();
-  if (!hosts.size) return;
-  const near = await neighbours();
-  for (const [entry, host] of hosts) { const mac = near.get(host); if (mac && store.tvMac(entry) !== mac) { store.setTvMac(entry, mac); console.log(`[tv] noted how to wake the TV at ${host}`); } }
+const LG = new Set((MAKERS.find((m) => m.brands.includes("lg_tv"))?.prefixes ?? "").split(" ").filter(Boolean));
+const isLg = (mac: string) => LG.has(mac.replace(/:/g, "").slice(0, 6).toLowerCase());
+
+const learned = new Map<string, number>();
+/**
+ * Notes the hardware address of a TV that Home Assistant is talking to right now. Only then: the address Home Assistant
+ * has for a TV that is off may by now belong to something else (a router hands addresses round), and noting that
+ * thing's hardware address as the TV's would send the hub looking for the wrong machine.
+ */
+export async function learnTv(entry: string): Promise<void> {
+  if (Date.now() - (learned.get(entry) ?? 0) < 10 * 60_000) return;
+  learned.set(entry, Date.now());
+  const host = (await tvHosts()).get(entry);
+  if (!host || !(await answers(host))) return;
+  const mac = (await neighbours()).get(host);
+  if (mac && store.tvMac(entry) !== mac) { store.setTvMac(entry, mac); console.log(`[tv] noted how to wake the TV at ${host}`); }
+}
+
+/**
+ * Where else a television may be, when nothing answers at the address Home Assistant has for it: every machine that
+ * answers the way an LG television does, somewhere other than `not`. One with the TV's own hardware address comes first;
+ * then any other LG. (Home Assistant itself checks a candidate is the very same TV before it accepts the move.)
+ */
+export async function tvElsewhere(macs: (string | undefined)[], not: string, walk: boolean): Promise<{ ip: string; mac: string }[]> {
+  const want = new Set(macs.filter((m): m is string => !!m && MAC.test(m)).map((m) => m.toLowerCase().replace(/-/g, ":")));
+  if (walk) await findTv(["00:00:00:00:00:01"], true); // knock on every address once, which fills the network's table
+  const near = [...(await neighbours())].filter(([ip, mac]) => ip !== not && (want.has(mac) || isLg(mac))).map(([ip, mac]) => ({ ip, mac }));
+  const up: { ip: string; mac: string }[] = [];
+  for (const c of near) if (await answers(c.ip)) up.push(c);
+  return up.sort((a, b) => Number(want.has(b.mac)) - Number(want.has(a.mac)));
 }
 
 /** Sends the wake-up to every hardware address given. True when anything was sent. */

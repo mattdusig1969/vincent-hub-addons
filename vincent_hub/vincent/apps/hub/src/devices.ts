@@ -7,7 +7,7 @@
  */
 import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
-import { findTv, learnTvs, tvAnswers, wakeTv } from "./tvpower.ts";
+import { learnTv, tvAnswers, tvElsewhere, wakeTv } from "./tvpower.ts";
 import type { AddResult, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
@@ -116,7 +116,6 @@ export class Devices {
     const entryDomain = new Map<string, string>(entries.map((e: any) => [e.entry_id, e.domain]));
     const areaName = new Map<string, string>(areas.map((a: any) => [a.area_id, a.name]));
     const snap: Snapshot = { devices: [], controls: new Map(), byEntity: new Map(), flows: new Map() };
-    if (entries.some((e: any) => e.domain === "webostv")) learnTvs().catch(() => {});
     // Alexa lists every speaker on the Amazon account, Sonos speakers among them. Those are better added through Sonos itself
     // (favourites, grouping, the whole catalogue), and adding both would put the same speaker in the home twice.
     const twinOf = (integration: string, model: string, name: string) => (integration === "alexa_media" && /sonos/i.test(`${model} ${name}`) ? "Sonos" : undefined);
@@ -330,7 +329,8 @@ export class Devices {
       // Unreachable, or simply "off": Home Assistant calls a TV off when nothing answers at the address it has, which is
       // also how a TV that moved to a new address looks.
       const off = st === "off";
-      if (!off && st !== "unavailable" && st !== "unknown" && st !== undefined) continue;
+      // On, and Home Assistant is talking to it: the moment to note its hardware address (for waking it, and for finding it if its address changes).
+      if (!off && st !== "unavailable" && st !== "unknown" && st !== undefined) { learnTv(ref.entry).catch(() => {}); continue; }
       if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < (off ? 2 : 3) * 60_000) continue;
       const tv = await tvAnswers(ref.entry).catch(() => undefined);
       if (!tv) continue;
@@ -339,17 +339,23 @@ export class Devices {
       if (!tv.on) {
         this.reconnected.set(ref.entry, Date.now());
         // A TV that is off is looked for in the network's own table each time, and by knocking on every address only now and then.
-        const walk = !off || Date.now() - (this.tvWalked.get(ref.entry) ?? 0) > 30 * 60_000;
+        const walk = Date.now() - (this.tvWalked.get(ref.entry) ?? 0) > (off ? 30 : 10) * 60_000;
         if (walk) this.tvWalked.set(ref.entry, Date.now());
         // Nothing at the address Home Assistant has for it. The router may have given the TV a new one: it is looked for by
         // its hardware address, and if it answers somewhere else, its setup is pointed there (Home Assistant checks it is the same TV).
-        const now = await findTv([store.tvMac(ref.entry), ref.mac], walk).catch(() => undefined);
-        if (!now || now === tv.host) { if (!off) console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off`); continue; }
-        try {
-          const flow = await this.ha.rest("POST", "/config/config_entries/flow", { handler: "webostv", entry_id: ref.entry, show_advanced_options: false }) as { flow_id?: string; type?: string };
-          const done = flow?.flow_id && flow.type === "form" ? await this.ha.rest("POST", `/config/config_entries/flow/${flow.flow_id}`, { host: now }) as { type?: string; reason?: string } : undefined;
-          console.log(`[tv] ${ref.entityId} moved from ${tv.host} to ${now}: ${done?.reason === "reconfigure_successful" ? "its setup now points there" : `its setup could not be moved (${done?.reason ?? done?.type ?? "no answer"})`}`);
-        } catch (e) { console.log(`[tv] ${ref.entityId} moved from ${tv.host} to ${now}, but its setup could not be moved: ${(e as Error).message}`); }
+        const found = await tvElsewhere([ref.mac, store.tvMac(ref.entry)], tv.host, walk).catch(() => []);
+        if (!found.length) { if (!off || walk) console.log(`[tv] ${ref.entityId}: nothing answers at ${tv.host}, and no LG television answers anywhere else: it is off`); continue; }
+        for (const c of found.slice(0, 3)) {
+          try {
+            const flow = await this.ha.rest("POST", "/config/config_entries/flow", { handler: "webostv", entry_id: ref.entry, show_advanced_options: false }) as { flow_id?: string; type?: string };
+            const done = flow?.flow_id && flow.type === "form" ? await this.ha.rest("POST", `/config/config_entries/flow/${flow.flow_id}`, { host: c.ip }) as { type?: string; reason?: string; errors?: Record<string, string> } : undefined;
+            const moved = done?.reason === "reconfigure_successful";
+            console.log(`[tv] ${ref.entityId} was at ${tv.host}; an LG television answers at ${c.ip}: ${moved ? "its setup now points there" : `not moved (${done?.reason ?? Object.values(done?.errors ?? {}).join(", ") ?? done?.type ?? "no answer"})`}`);
+            // A move that was refused leaves its question open in Home Assistant: it is closed.
+            if (!moved && flow?.flow_id && done?.type === "form") await this.ha.rest("DELETE", `/config/config_entries/flow/${flow.flow_id}`).catch(() => {});
+            if (moved) { store.setTvMac(ref.entry, c.mac); break; }
+          } catch (e) { console.log(`[tv] ${ref.entityId}: moving its setup to ${c.ip} failed: ${(e as Error).message}`); }
+        }
         continue;
       }
       const back = await this.reconnect(ref.entry, ref.entityId, `answers at ${tv.host} but shows as unreachable`).catch(() => false);
