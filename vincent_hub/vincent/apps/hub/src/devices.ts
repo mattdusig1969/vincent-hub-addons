@@ -7,7 +7,7 @@
  */
 import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
-import { learnTvs, wakeTv } from "./tvpower.ts";
+import { learnTvs, tvAnswers, wakeTv } from "./tvpower.ts";
 import type { AddResult, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
@@ -313,6 +313,25 @@ export class Devices {
       const quiet = Date.now() - Date.parse(s.last_changed);
       if (quiet < (s.state === "playing" ? 6 * 3600_000 : quietMs) || Date.now() - (this.reconnected.get(ref.box) ?? 0) < quietMs) continue;
       await this.reconnect(ref.box, ref.entityId, `has not changed in ${Math.round(quiet / 60_000)} min`).catch(() => {});
+    }
+  }
+
+  /**
+   * A television that is plainly on (it answers on the network) while Home Assistant has it down as unreachable: its link
+   * was lost while it was off and has not come back. It is connected to afresh, at most every few minutes for each TV.
+   */
+  async refreshTvs(): Promise<void> {
+    if (!this.snap) return;
+    for (const ref of this.snap.controls.values()) {
+      if (!ref.entry || ref.domain !== "media_player") continue;
+      const st = this.ha.states.get(ref.entityId)?.state;
+      if (st !== "unavailable" && st !== "unknown" && st !== undefined) continue;
+      if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < 3 * 60_000) continue;
+      const tv = await tvAnswers(ref.entry).catch(() => undefined);
+      if (!tv) continue;
+      if (!tv.on) { console.log(`[tv] ${ref.entityId} is unreachable and nothing answers at ${tv.host}: it is off, or its address has changed`); this.reconnected.set(ref.entry, Date.now()); continue; }
+      const back = await this.reconnect(ref.entry, ref.entityId, `answers at ${tv.host} but shows as unreachable`).catch(() => false);
+      console.log(`[tv] ${ref.entityId} ${back ? "is back" : "is still unreachable after connecting afresh: it may be asking to be paired again on its screen"}`);
     }
   }
 

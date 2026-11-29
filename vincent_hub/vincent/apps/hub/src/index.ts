@@ -210,7 +210,7 @@ setInterval(async () => {
   } catch { /* next time */ }
 }, 20_000);
 // A TV box whose link to the hub has gone quiet shows what it did hours ago. Checked each minute: sooner while somebody has the app open.
-setInterval(() => { if (ha.connected) devices.all().then(() => devices.refreshBoxes((streams.size ? 30 : 120) * 60_000)).catch(() => {}); }, 60_000);
+setInterval(() => { if (ha.connected) devices.all().then(() => devices.refreshBoxes((streams.size ? 30 : 120) * 60_000)).then(() => devices.refreshTvs()).catch(() => {}); }, 60_000);
 // The hub keeps itself up to date: when a newer Vincent is out it is put on while nobody has the app open (or in the small hours), never in the middle of setting something up.
 let lastSeenOpen = Date.now();
 setInterval(async () => {

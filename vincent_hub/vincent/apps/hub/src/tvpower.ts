@@ -7,6 +7,7 @@
  * the TV is off. The packet stays on the home network.
  */
 import { createSocket } from "node:dgram";
+import { connect } from "node:net";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
@@ -35,6 +36,20 @@ async function neighbours(): Promise<Map<string, string>> {
     if (ip && mac && !/^(00:){5}00$/.test(mac)) out.set(ip, mac.split(":").map((x) => x.padStart(2, "0")).join(":").toLowerCase());
   }
   return out;
+}
+
+/** Whether something answers at an address on the port an LG television listens on while it is on. */
+function answers(host: string): Promise<boolean> {
+  return new Promise((ok) => {
+    const sock = connect({ host, port: 3001, timeout: 1500 });
+    const done = (v: boolean) => { sock.destroy(); ok(v); };
+    sock.once("connect", () => done(true)); sock.once("timeout", () => done(false)); sock.once("error", () => done(false));
+  });
+}
+/** For a television's setup: whether the TV is answering on the network right now (so it is on, whatever Home Assistant believes). */
+export async function tvAnswers(entry: string): Promise<{ host: string; on: boolean } | undefined> {
+  const host = (await tvHosts()).get(entry);
+  return host ? { host, on: await answers(host) } : undefined;
 }
 
 let learnedAt = 0;
