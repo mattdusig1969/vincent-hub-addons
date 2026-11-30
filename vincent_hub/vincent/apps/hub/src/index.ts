@@ -812,6 +812,17 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/apple/made") { apple.made(me.id, (await body(req)).made ?? {}); return json(res, 200, { ok: true }); }
   // Recipes: kept from the chat, read and changed by everyone in the home. See recipes.ts.
   if (m === "GET" && path === "/api/recipes") return json(res, 200, { recipes: recipes.all(), food: recipes.profile() });
+  // Searching by typing, on the Recipes page: the same search the hosts use.
+  if (m === "POST" && path === "/api/recipes/find") {
+    const b = await body(req);
+    if (me.deny.includes("talk")) return json(res, 403, { code: "rule", error: "This device is not allowed to search for recipes. The home's owner can change that in Settings." });
+    try { const r = await recipes.find(String(b.q ?? ""), { device: me.id, anyway: b.anyway === true, serves: recipes.profile().people }); return json(res, 200, { ok: true, cards: r.cards, aside: r.aside }); }
+    catch (e) {
+      if (e instanceof RecipeRefusal) return json(res, 409, { error: e.message });
+      if (e instanceof CloudLimit) return json(res, 429, { error: "Recipe searches are done for today." });
+      throw e;
+    }
+  }
   if (m === "POST" && path === "/api/recipes/food") { const b = await body(req); recipes.setProfile(b ?? {}); say("Changed what the household eats", "lists"); changed(); return json(res, 200, { ok: true, food: recipes.profile() }); }
   const rc = /^\/api\/recipes\/([a-f0-9]{12})\/(image|keep|remove|shop)$/.exec(path);
   if (rc && m === "GET" && rc[2] === "image") {

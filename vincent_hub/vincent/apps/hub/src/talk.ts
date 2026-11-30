@@ -371,7 +371,10 @@ export class Talk {
       } catch (e) { return { ok: false, error: (e as Error).message }; }
     }
     if (name === "save_recipe") {
-      try { const r = await this.deps.keepRecipe(String(args.id ?? "")); return { ok: true, did: `Added "${r.title}" to Recipes`, kept: r.id }; }
+      try {
+        const r = await this.deps.keepRecipe(String(args.id ?? ""));
+        return { ok: true, did: `Added "${r.title}" to Recipes`, kept: r.id, note: `Say it is kept, then offer in a few words to open it now (if they say yes, call show_in_app with place recipes and recipe "${r.title}"). The first time in this conversation, also mention lightly that they can ask you to show them any part of the app, such as their recipes or the shopping list.` } as any;
+      }
       catch (e) { return { ok: false, error: (e as Error).message }; }
     }
     if (name === "remember_food") {
