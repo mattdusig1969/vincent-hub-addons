@@ -196,6 +196,14 @@ export class NowPlaying {
 
   private content(devices: Device[], rooms: Room[], id?: string): Content | null {
     if (!id) return null;
+    // A TV and the box that plays through it are one picture in the room: turning the volume follows the TV, but the
+    // story is the box's. So when what is followed is not playing and something else in its room is, show that one.
+    const medias = devices.filter((d) => d.status === "added").flatMap((d) => d.controls.filter((c) => c.kind === "media").map((c) => ({ d, c })));
+    const followed = medias.find((m) => m.c.id === id);
+    if (followed && followed.c.kind === "media" && followed.c.state !== "playing") {
+      const other = medias.find((m) => m.c.id !== id && m.c.kind === "media" && m.c.state === "playing" && m.d.rooms[0] && m.d.rooms[0] === followed.d.rooms[0]);
+      if (other) id = other.c.id;
+    }
     for (const d of devices) for (const c of d.controls) {
       if (c.id !== id || c.kind !== "media" || d.status !== "added") continue;
       const where = rooms.find((r) => r.id === d.rooms[0])?.name ?? d.name;
