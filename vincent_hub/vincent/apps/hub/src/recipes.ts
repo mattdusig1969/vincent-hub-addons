@@ -146,7 +146,10 @@ export class Recipes {
   all(): Recipe[] { return this.saved; }
   profile(): FoodProfile { return this.food; }
   /** What the hub tells every app in the home's feed. */
-  summary(): { count: number; at: number; food: FoodProfile } { return { count: this.saved.length, at: this.at, food: this.food }; }
+  summary(): { count: number; at: number; food: FoodProfile; newest?: { at: number; title: string } } {
+    const n = this.saved.reduce<Recipe | undefined>((a, r) => (!a || Date.parse(r.added ?? "") > Date.parse(a.added ?? "") ? r : a), undefined);
+    return { count: this.saved.length, at: this.at, food: this.food, ...(n?.added ? { newest: { at: Date.parse(n.added), title: n.title } } : {}) };
+  }
 
   setProfile(p: Partial<FoodProfile>): FoodProfile {
     const words = (x: unknown) => (Array.isArray(x) ? x : typeof x === "string" ? x.split(",") : []).map((w) => String(w).trim().toLowerCase().slice(0, 40)).filter((w) => w && !/^(none|nothing|no)$/.test(w));
