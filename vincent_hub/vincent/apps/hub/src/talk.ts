@@ -12,10 +12,10 @@
  */
 import { readFileSync } from "node:fs";
 import { google, CloudLimit } from "./cloud.ts";
-import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, timerWords } from "../../../packages/core/src/index.ts";
+import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords } from "../../../packages/core/src/index.ts";
 
-export interface TalkTurn { role: "you" | "host"; text: string }
-export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string }
+export interface TalkTurn { role: "you" | "host"; text: string; /** Recipes shown under this answer, so "keep the first one" can be done. */ recipes?: { id: string; title: string }[] }
+export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string; /** What the household eats, and the names of the recipes it keeps. */ food?: FoodProfile; kept?: string[] }
 export interface TalkAsker { /** Which phone or tablet, for counting use. */ id?: string; name: string; person: string; deny: string[]; /** The room this phone or tablet lives in, when it has said so. */ room?: string }
 export interface TalkDeps {
   house: () => Promise<TalkHouse>;
@@ -29,6 +29,10 @@ export interface TalkDeps {
   /** A reminder for the whole home, at a moment in time. */
   remind: (text: string, at: Date, repeat: string) => void;
   listAdd: (listId: string, text: string) => Promise<void>;
+  /** Real recipes from the web for a request (see recipes.ts), kept for good, and what the household eats. */
+  findRecipes: (request: string, serves?: number) => Promise<{ cards: RecipeCard[]; recipes: Recipe[]; dropped: number }>;
+  keepRecipe: (id: string) => Promise<Recipe>;
+  setFood: (f: Partial<FoodProfile>) => FoodProfile;
   /** Switches a TV or TV box to one of the apps or inputs it lists. */
   input: (controlId: string, source: string) => Promise<void>;
   /** Writes a line in the home's activity log against the device that asked. */
@@ -55,7 +59,7 @@ const MANNER: Record<string, string> = {
 
 /** Where things are in the app, so the host can answer "how do I…". Kept to what is really there. */
 const HOW_THE_APP_WORKS = `HOW THE APP WORKS (for "how do I…" questions about Vincent itself)
-- The bar along the bottom: Home, Lighting, Media, Climate, Security, and More (Rooms, Scenes, Themes, Devices). The gear at the top opens Settings: Theme, Rooms, Devices, Home. The list icon at the top opens Lists and Reminders.
+- The bar along the bottom: Home, Lighting, Media, Climate, Security, and More (Rooms, Scenes, Themes, Devices). The gear at the top opens Settings: Theme, Rooms, Devices, Home. The list icon at the top opens Lists, Reminders and Recipes.
 - Add a device: More, then Devices, then Add a device. The hub looks for new ones by itself; "Add by brand" is for ones it does not find, and some are added by scanning the code on the device. New devices are then given a room.
 - Rooms: Settings, Rooms, to add, rename or remove a room and move devices between rooms.
 - Scenes (one tap sets several things): More, then Scenes, then "Add a new scene". Three ways: say what you want (describe it aloud or typed), step by step, or set every detail. A scene can run by itself at a time, at sunrise or sunset, or when something happens (a door opens, a lock is unlocked, a camera sees movement), and can say something aloud on the home's phones and tablets. "See" beside a scene shows what it does; "Edit" changes it. On the Home page, "Add or remove" chooses which scenes show there.
@@ -64,6 +68,7 @@ const HOW_THE_APP_WORKS = `HOW THE APP WORKS (for "how do I…" questions about 
 - The look: Settings, Theme, for colours, style and character. Each phone or tablet can have its own look.
 - Another phone or tablet: install Vincent on it, join the home's Wi-Fi, and enter the join PIN. The PIN, and sharing the app with someone, are under Settings, Home, People.
 - Updates: Settings, Home, This home, "Vincent's software" says whether the hub and the app are up to date and updates them. A red dot on the gear means an update is waiting.
+- Recipes: ask the host for ideas ("what should I make for dinner?"), and keep the ones you like. Kept recipes are under the list icon, then Recipes: each one has its picture, the amounts for any number of people, the steps, a button that puts the ingredients on the shopping list, and share, print and delete. "Ask for recipe ideas" at the top of that page starts a conversation. What the household eats (how many, allergies, foods avoided, US or metric measures) is at the top of the same page.
 - Timers, reminders and lists: ask the host ("set a timer for ten minutes", "add milk to the groceries"), or use the list icon at the top.
 - Announce and call: on the Home page under Communicate, to speak to or call the home's other phones and tablets.
 - Doors: locking can be asked for or put in a scene; unlocking and opening are done by hand on the Security tab.
@@ -86,6 +91,7 @@ What you may do:
 - Timers: set_timer starts one ("set a timer for ten minutes", "a pasta timer for 8 minutes"); it counts down on the screen and rings on the person's device. stop_timer stops or cancels one, ringing or not. Running timers are in THE HOUSE NOW; to say how long is left, look there.
 - Reminders and alarms: remind_me sets one for a day and time ("remind me to call the vet at 4", "wake me at 7 tomorrow", "every Monday at 9"). Work the date and time out from "Now" in THE HOUSE NOW. If no time of day was given, ask for one.
 - Lists: add_to_list puts something on one of the home's lists ("add milk to the shopping list"). Several things in one request: call it once for each.
+- Recipes: when someone wants recipe ideas or asks what to cook or bake, use find_recipes. Never write out a recipe of your own, and never name a recipe or a source that did not come from find_recipes. If THE HOUSEHOLD'S FOOD says they have never been asked, first ask, in one short question, how many people they usually cook for and whether anyone has allergies or foods they avoid; save the answer with remember_food (also when the answer is "none"), then search. Whenever they mention allergies, foods they avoid, how many they cook for, or US or metric measures, save it with remember_food. If what they want is vague, search anyway with sensible words rather than asking. The recipes found appear in the chat as cards with a photo and an "Add to Recipes" button: in your reply name each one in a few words (its name and how long it takes), never read out ingredients or steps unless asked, and ask whether they would like any of them kept. When they choose one, call save_recipe with its id. "Something else" means call find_recipes again. Kept recipes are under the list icon, then Recipes, where the amounts change for any number of people and the ingredients go on the shopping list in one tap.
 - You can also simply answer what a household helper is asked all day: the time and date, the weather today and in the coming days (THE HOUSE NOW has the forecast), sums and unit conversions (cups to millilitres, Fahrenheit to Celsius), spelling, definitions, translations, quick facts, a joke, a story, how long to cook something.
 - You are connected to the internet through look_up. Use it whenever the answer is recent, local or you are not certain: news, sports scores and fixtures, opening hours, what is on, prices, the weather elsewhere or beyond the forecast you have, facts about people and places. Never say you cannot know such a thing: look it up, then answer in a sentence or two in your own manner.
 - You cannot change settings, add devices, or see cameras. You cannot make phone calls, send messages, or buy anything.
@@ -135,6 +141,7 @@ function houseNow(h: TalkHouse): { text: string; handles: Map<string, { d: Devic
     `Scenes that can be run: ${h.scenes.map((s) => `"${s.name}"${s.room ? ` (${h.rooms.find((r) => r.id === s.room)?.name ?? "a room"})` : " (whole home)"}${s.says?.length ? ` [the household also asks for it by saying: ${s.says.map((x) => `"${x}"`).join(" or ")}]` : ""}`).join(", ") || "none"}. When someone says a scene's name or one of its phrases, or something that plainly means the same, run that scene with run_scene rather than switching devices one by one.`,
     `Timers: ${h.timers.map((t) => { const left = (Date.parse(t.ends) - Date.now()) / 1000; return `${t.name ? `"${t.name}"` : `the ${timerWords(t.seconds)} timer`}${left > 0 ? `, ${timerWords(left)} left` : ", finished and RINGING"}`; }).join("; ") || "none running"}.`,
     `Lists: ${h.lists.map((l) => `${l.name} (${l.open} to do)`).join(", ") || "none"}.`,
+    ...(h.food ? [`THE HOUSEHOLD'S FOOD: ${h.food.asked || h.food.people || h.food.allergies.length || h.food.avoid.length ? `cooks for ${h.food.people ?? "an unknown number"}; allergies: ${h.food.allergies.join(", ") || "none"}; prefers not to eat: ${h.food.avoid.join(", ") || "nothing said"}; ${h.food.units === "metric" ? "metric" : "US"} measures.` : "never asked yet."} Recipes kept: ${(h.kept ?? []).slice(0, 40).map((t) => `"${t}"`).join(", ") || "none yet"}.`] : []),
   ].join("\n");
   return { text, handles };
 }
@@ -186,6 +193,20 @@ const TOOLS = [{ functionDeclarations: [
       when: { type: "STRING", description: "The home's own local date and time, written like 2026-03-09T16:30." },
       repeat: { type: "STRING", enum: ["day", "weekdays", "week", "month", "year"], description: "Only when it should repeat." },
     }, required: ["text", "when"] } },
+  { name: "find_recipes", description: "Find real recipes on the web for a dish, a meal or an ingredient. They are shown to the person as cards with a photo. Takes a few seconds.",
+    parameters: { type: "OBJECT", properties: {
+      request: { type: "STRING", description: "What to look for, in a few words: 'quick chicken dinner', 'vegetarian lasagna', 'something with salmon and rice'." },
+      serves: { type: "NUMBER", description: "How many people, when known." },
+    }, required: ["request"] } },
+  { name: "save_recipe", description: "Keep one of the recipes just found among the household's recipes.",
+    parameters: { type: "OBJECT", properties: { id: { type: "STRING", description: "The recipe's id from find_recipes." } }, required: ["id"] } },
+  { name: "remember_food", description: "Remember what the household eats: how many they cook for, allergies (strict: recipes containing them are never offered), foods they prefer to avoid, and US or metric measures. Give only what was said; lists replace what was there.",
+    parameters: { type: "OBJECT", properties: {
+      people: { type: "NUMBER" },
+      allergies: { type: "ARRAY", items: { type: "STRING" }, description: `Each in a word or two: ${ALLERGENS.map((a) => a.id).join(", ")}, or another. An empty list when they said there are none.` },
+      avoid: { type: "ARRAY", items: { type: "STRING" }, description: "Foods they would rather not have (mushrooms, pork, spicy food). Empty when none." },
+      units: { type: "STRING", enum: ["us", "metric"] },
+    } } },
   { name: "add_to_list", description: "Add one thing to one of the home's lists.",
     parameters: { type: "OBJECT", properties: { list: { type: "STRING", description: "The list's name, as in THE HOUSE NOW." }, item: { type: "STRING" } }, required: ["list", "item"] } },
 ] }];
@@ -205,7 +226,7 @@ export class Talk {
   get available(): boolean { return true; }
 
   /** One reply from the host. `turns` is the conversation so far, ending with what the person just said. */
-  async reply(character: string, turns: TalkTurn[], asker: TalkAsker, hosts?: { from?: string }): Promise<{ text: string; did: string[]; handoff?: string }> {
+  async reply(character: string, turns: TalkTurn[], asker: TalkAsker, hosts?: { from?: string }): Promise<{ text: string; did: string[]; handoff?: string; recipes?: RecipeCard[]; kept?: string[] }> {
     if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
     const house = await this.deps.house(), { text: now, handles } = houseNow(house);
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
@@ -216,8 +237,9 @@ export class Talk {
       + (came ? `\n\nYOU HAVE JUST BEEN BROUGHT IN\n${came.name}, another of this home's hosts, was in this typed conversation and has just handed it to you, because the person asked for you by name. Write one or two short, warm lines in your own manner: thank ${came.name} in a word, say hello to the person, and ask what you can do for them. Do not call bring_host now.` : "");
     const tools = !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }];
     let handoff: string | undefined;
-    const contents: any[] = came ? [{ role: "user", parts: [{ text: `Hello, ${CHARACTERS.find((c) => c.id === character)?.name ?? "there"}.` }] }] : turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) }] }));
-    const did: string[] = [];
+    const contents: any[] = came ? [{ role: "user", parts: [{ text: `Hello, ${CHARACTERS.find((c) => c.id === character)?.name ?? "there"}.` }] }] : turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) + (Array.isArray(t.recipes) && t.recipes.length ? `\n[Recipes on the screen, in order, with the ids save_recipe takes: ${t.recipes.slice(0, 8).map((r, i) => `${i + 1}. "${String(r.title).slice(0, 80)}" (id ${String(r.id).replace(/[^a-f0-9]/g, "").slice(0, 12)})`).join("; ")}]` : "") }] }));
+    const did: string[] = [], cards: RecipeCard[] = [], kept: string[] = [];
+    const extra = () => ({ ...(cards.length ? { recipes: cards } : {}), ...(kept.length ? { kept } : {}) });
 
     let again = 0;
     for (let round = 0; round < 7; round++) {
@@ -242,7 +264,7 @@ export class Talk {
         // story of a thunderstorm and a cable. Those are asked once more, a little less strictly on unkindness alone.
         if (!text && again++ < 2) continue;
         // Stopped by the service's own safety check, or nothing came back: a polite way out, never a blank.
-        return { text: text || (handoff ? "One moment." : "I would rather not go there. Is there something about the house I can help with?"), did, handoff };
+        return { text: text || (handoff ? "One moment." : cards.length ? "Here is what I found." : "I would rather not go there. Is there something about the house I can help with?"), did, handoff, ...extra() };
       }
       contents.push({ role: "model", parts });
       const answers: any[] = [];
@@ -256,11 +278,15 @@ export class Talk {
         }
         const result = await this.act(String(name), args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
         if ((result as any).ok && (result as any).did) did.push((result as any).did);
-        answers.push({ functionResponse: { name, response: result } });
+        // Cards are for the screen; the host is told only what it needs to name them.
+        const { recipes: shown, kept: k, ...forHost } = result as any;
+        if (Array.isArray(shown)) cards.push(...shown);
+        if (k) kept.push(k);
+        answers.push({ functionResponse: { name, response: forHost } });
       }
       contents.push({ role: "user", parts: answers });
     }
-    return { text: "That took more steps than I can manage in one go. Ask me for one thing at a time.", did, handoff };
+    return { text: "That took more steps than I can manage in one go. Ask me for one thing at a time.", did, handoff, ...extra() };
   }
 
   /** Everything the host is told before a conversation: the rules, who they are, who is asking, and the house. */
@@ -306,7 +332,7 @@ export class Talk {
   }
 
   /** One thing the host asked for during a spoken conversation, checked and done here. */
-  async actFor(name: string, args: any, asker: TalkAsker): Promise<{ ok: boolean; did?: string; error?: string; house?: string }> {
+  async actFor(name: string, args: any, asker: TalkAsker): Promise<{ ok: boolean; did?: string; error?: string; house?: string; recipes?: RecipeCard[]; kept?: string }> {
     if (asker.deny.includes("talk")) return { ok: false, error: "This device is not allowed to talk to the host." };
     const house = await this.deps.house(), { text, handles } = houseNow(house);
     if (name === "look_at_house") return { ok: true, house: text };
@@ -314,7 +340,26 @@ export class Talk {
     return this.act(name, args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
   }
 
-  private async act(name: string, args: any, handles: Map<string, { d: Device; c: Control }>, house: TalkHouse, barred: (kind: string) => boolean): Promise<{ ok: boolean; did?: string; error?: string }> {
+  private async act(name: string, args: any, handles: Map<string, { d: Device; c: Control }>, house: TalkHouse, barred: (kind: string) => boolean): Promise<{ ok: boolean; did?: string; error?: string; recipes?: RecipeCard[]; kept?: string }> {
+    if (name === "find_recipes") {
+      const request = String(args.request ?? "").trim().slice(0, 200);
+      if (!request) return { ok: false, error: "Ask what kind of dish they would like." };
+      try {
+        const serves = Number(args.serves) >= 1 ? Math.round(Number(args.serves)) : house.food?.people;
+        const r = await this.deps.findRecipes(request, serves);
+        if (!r.cards.length) return { ok: false, error: `No recipe pages could be read for that${r.dropped ? ` (${r.dropped} set aside because they contain something the household is allergic to)` : ""}. Suggest other words or another dish.` };
+        return { ok: true, found: r.cards.map((c) => ({ id: c.id, name: c.title, from: c.site, minutes: c.minutes, serves: c.serves, ...(c.kept ? { alreadyKept: true } : {}) })), note: "These are on the person's screen now as cards with a photo, each with an Add to Recipes button. Name each in a few words with how long it takes. Do not read out ingredients or steps.", recipes: r.cards } as any;
+      } catch (e) { return { ok: false, error: (e as Error).message }; }
+    }
+    if (name === "save_recipe") {
+      try { const r = await this.deps.keepRecipe(String(args.id ?? "")); return { ok: true, did: `Added "${r.title}" to Recipes`, kept: r.id }; }
+      catch (e) { return { ok: false, error: (e as Error).message }; }
+    }
+    if (name === "remember_food") {
+      const f = this.deps.setFood({ ...(args.people !== undefined ? { people: args.people } : {}), ...(args.allergies !== undefined ? { allergies: args.allergies } : {}), ...(args.avoid !== undefined ? { avoid: args.avoid } : {}), ...(args.units ? { units: args.units } : {}) });
+      const words = [f.people ? `cooking for ${f.people}` : "", f.allergies.length ? `no ${f.allergies.join(", ")}` : args.allergies !== undefined ? "no allergies" : "", f.avoid.length ? `avoiding ${f.avoid.join(", ")}` : "", args.units ? (f.units === "metric" ? "metric measures" : "US measures") : ""].filter(Boolean).join(", ");
+      return { ok: true, did: `Noted: ${words || "what the household eats"}` };
+    }
     if (name === "run_scene") {
       const scene = house.scenes.find((s) => s.name.toLowerCase() === String(args.name ?? "").trim().toLowerCase());
       if (!scene) return { ok: false, error: "There is no scene by that name." };

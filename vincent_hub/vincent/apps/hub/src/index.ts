@@ -66,6 +66,8 @@ import { draftScene } from "./scenedraft.ts";
 import { speak } from "./speak.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
+import { Recipes, RecipeRefusal, shoppingPlan } from "./recipes.ts";
+import { CloudLimit } from "./cloud.ts";
 import { Apple } from "./apple.ts";
 import { Portraits, pictureType } from "./portraits.ts";
 import { dir as dataDir } from "./store.ts";
@@ -109,6 +111,7 @@ function sceneSays(s: { name: string; announce?: { text: string; to: string[] } 
 new HouseLine(intercom, () => store.rooms()); // one home only; off unless given that house's address
 const place = new Place(ha);
 const lists = new Lists(ha);
+const recipes = new Recipes();
 // "Now playing" on each iPhone's Lock Screen.
 const nowPlaying = new NowPlaying(async () => ({ devices: await devices.all(), rooms: store.rooms(), phones: store.phones().map((p) => p.id) }));
 const apple = new Apple(lists);
@@ -265,8 +268,8 @@ const echoSame = new Map<string, { sig: string; since: number }>();
 let echoFresh = 0;
 /** Somebody's starred music changed (or whose device it is): every open app checks its own list at once. */
 const starsChanged = () => { for (const s of streams) s.write("event: stars\ndata: 1\n\n"); };
-// Every home starts with three lists. Made once, after setup, when the hub is reachable.
-const STARTER_LISTS = ["Shopping", "To Do", "Recipes"];
+// Every home starts with two lists. (Recipes have a page of their own, under Lists.) Made once, after setup, when the hub is reachable.
+const STARTER_LISTS = ["Shopping", "To Do"];
 let seeding = false;
 setInterval(() => {
   if (seeding || store.listsSeeded || !store.setUp || !ha.connected) return;
@@ -561,7 +564,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       // A player showing no picture of its own (a radio station) wears the picture of what was started on it; a TV box
       // showing none (YouTube TV says nothing of the channel) wears the logo of the app it is in.
       devices: (await devices.all()).map((d) => { const pic = (c: (typeof d.controls)[number]) => (c.kind === "media" && !c.art && c.state !== "off" ? (c.state === "playing" ? media.artFor(c.id) : undefined) ?? (c.app ? appLogoNow(c.app) : undefined) : undefined); return d.controls.some(pic) ? { ...d, controls: d.controls.map((c) => { const art = pic(c); return art ? { ...c, art } : c; }) } : d; }), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: !store.isOwner(key) && Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
-      weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: store.place?.timeZone ?? "", contact: isUnlocked(key) ? store.contact : "" },
+      weather: place.weather(), lists: lists.all(), recipes: recipes.summary(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: store.place?.timeZone ?? "", contact: isUnlocked(key) ? store.contact : "" },
     });
   // A device's own look. The home's look belongs to the owner's device (set in /api/home, with the PIN); every other
   // phone or tablet starts on it, and may change its own without a PIN. What it never changed keeps following the home.
@@ -631,7 +634,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act")) {
     const b = await body(req);
     const deps: TalkDeps = {
-      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "" }),
+      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "", food: recipes.profile(), kept: recipes.all().map((r) => r.title) }),
       control: (r) => devices.control(r),
       runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
       music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
@@ -639,6 +642,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       stopTimer: (id) => { store.removeTimer(id); },
       remind: (text, at, repeat) => { store.addReminder({ text, at: at.toISOString(), repeat: repeatOf(repeat), for: "", by: me.person || me.name, made: me.id }); say(`Set the reminder "${text.slice(0, 60)}" by asking the host`); },
       listAdd: (id, text) => lists.change(id, { op: "add", text }),
+      findRecipes: (request, serves) => recipes.find(request, { serves, device: me.id }),
+      keepRecipe: async (id) => { const r = await recipes.keep(id, me.person || me.name); say(`Kept the recipe "${r.title}" by asking the host`, "lists"); changed(); return r; },
+      setFood: (f) => { const out = recipes.setProfile(f); changed(); return out; },
       input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
       say,
     };
@@ -804,6 +810,40 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/apple") { const b = await body(req); apple.choose(me.id, b.lists ?? {}, String(b.into ?? "")); changed(); return json(res, 200, { ok: true }); }
   if (m === "POST" && path === "/api/apple/sync") { const r = await apple.sync(me.id, me.person || me.name, JSON.parse((await raw(req, 2_000_000)).toString("utf8") || "{}").lists); if (r.changed) { devices.invalidate(); changed(); } return json(res, 200, { ops: r.ops }); }
   if (m === "POST" && path === "/api/apple/made") { apple.made(me.id, (await body(req)).made ?? {}); return json(res, 200, { ok: true }); }
+  // Recipes: kept from the chat, read and changed by everyone in the home. See recipes.ts.
+  if (m === "GET" && path === "/api/recipes") return json(res, 200, { recipes: recipes.all(), food: recipes.profile() });
+  if (m === "POST" && path === "/api/recipes/food") { const b = await body(req); recipes.setProfile(b ?? {}); say("Changed what the household eats", "lists"); changed(); return json(res, 200, { ok: true, food: recipes.profile() }); }
+  const rc = /^\/api\/recipes\/([a-f0-9]{12})\/(image|keep|remove|shop)$/.exec(path);
+  if (rc && m === "GET" && rc[2] === "image") {
+    const pic = recipes.picture(rc[1]);
+    if (!pic) return json(res, 404, { error: "no picture" });
+    res.writeHead(200, { ...CORS, "Content-Type": pic.type, "Cache-Control": "private, max-age=31536000, immutable" });
+    res.end(pic.bytes);
+    return;
+  }
+  if (rc && m === "POST") {
+    try {
+      if (rc[2] === "keep") { const r = await recipes.keep(rc[1], me.person || me.name); say(`Kept the recipe "${r.title}"`, "lists"); changed(); return json(res, 200, { ok: true, recipe: r }); }
+      if (rc[2] === "remove") { const t = recipes.remove(rc[1]); if (t) say(`Removed the recipe "${t}"`, "lists"); changed(); return json(res, 200, { ok: true }); }
+      if (rc[2] === "shop") {
+        const b = await body(req), wanted = (Array.isArray(b.lines) ? b.lines : []).map((x: unknown) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 80);
+        if (!wanted.length) return json(res, 400, { error: "Nothing was chosen." });
+        const entity = await lists.entityNamed("Shopping", true);
+        if (!entity) return json(res, 503, { error: "The hub could not find or make a shopping list." });
+        const plan = shoppingPlan((await lists.raw(entity)).filter((x) => !x.done), wanted);
+        for (const x of plan.rename) await lists.rename(entity, x.uid, x.text);
+        for (const t of plan.add) await lists.change(lists.idOf(entity), { op: "add", text: t });
+        const title = recipes.all().find((x) => x.id === rc[1])?.title;
+        say(`Put ${plan.add.length + plan.rename.length} things for ${title ? `"${title}"` : "a recipe"} on the shopping list`, "lists");
+        changed();
+        return json(res, 200, { ok: true, added: plan.add.length, combined: plan.rename.length, skipped: wanted.length - plan.add.length - plan.rename.length, list: lists.idOf(entity) });
+      }
+    } catch (e) {
+      if (e instanceof RecipeRefusal) return json(res, 409, { error: e.message });
+      if (e instanceof CloudLimit) return json(res, 429, { error: "Recipe searches are done for today." });
+      throw e;
+    }
+  }
   const li = /^\/api\/lists\/([a-f0-9]+)$/.exec(path);
   if (li && m === "GET") return json(res, 200, await lists.items(li[1]));
   if (li && m === "POST") { await lists.change(li[1], await body(req)); changed(); return json(res, 200, { ok: true }); }
