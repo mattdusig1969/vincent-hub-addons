@@ -45,6 +45,8 @@ const DISCOVERED = new Set(["zeroconf", "ssdp", "dhcp", "homekit", "bluetooth", 
 /** What each maker calls the keys of its remote. Only makers listed here get a remote in the app. */
 /** The inputs each TV listed when it was last on, by entity. */
 const lastInputs = new Map<string, string[]>();
+/** A TV that is idle or asleep often stops reporting its volume; the level it last reported still holds. */
+const lastVolume = new Map<string, number>();
 const REMOTE_WORDS: Record<string, Record<string, string>> = {
   apple_tv: { up: "up", down: "down", left: "left", right: "right", select: "select", back: "menu", home: "home", playpause: "play_pause", rewind: "skip_backward", forward: "skip_forward", volup: "volume_up", voldown: "volume_down" },
   androidtv_remote: { up: "DPAD_UP", down: "DPAD_DOWN", left: "DPAD_LEFT", right: "DPAD_RIGHT", select: "DPAD_CENTER", back: "BACK", home: "HOME", playpause: "MEDIA_PLAY_PAUSE", rewind: "MEDIA_REWIND", forward: "MEDIA_FAST_FORWARD", volup: "VOLUME_UP", voldown: "VOLUME_DOWN" },
@@ -563,7 +565,11 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       return {
         ...base, kind: "media", state: st, title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
         // A TV playing through a soundbar or receiver cannot be set to a level, only stepped up and down: the level it reports is not the one heard.
-        ...(stepsOnly(a) ? { volumeSteps: true } : { volume: typeof a.volume_level === "number" ? Math.round(a.volume_level * 100) : undefined }),
+        ...(stepsOnly(a) ? { volumeSteps: true } : { volume: (() => {
+          if (typeof a.volume_level === "number") { const v = Math.round(a.volume_level * 100); if (s) lastVolume.set(s.entity_id, v); return v; }
+          // Still settable (HA's volume-set feature) while it is not saying its level: keep the slider, at the level last heard.
+          return s && lastVolume.has(s.entity_id) ? lastVolume.get(s.entity_id) : (Number(a.supported_features ?? 0) & 4) === 4 ? 0 : undefined;
+        })() }),
         art: a.entity_picture ? `/api/art/${id}?v=${hash(String(a.entity_picture))}` : undefined,
         source: typeof a.source === "string" ? a.source : undefined, inputs, library: sonos ? "sonos" : "none",
         group: (Array.isArray(a.group_members) && a.group_members.length ? (a.group_members as string[]).map((e) => byEntity.get(e)).filter((x): x is string => !!x) : [id]),
