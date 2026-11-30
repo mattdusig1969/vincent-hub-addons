@@ -138,6 +138,9 @@ function spotifyAsk(id: string, title: string, subtitle = ""): string {
   return kind === "album" ? `the album ${title}${by}` : kind === "playlist" ? `the playlist ${title}` : `${title}${by}`;
 }
 
+/** Integrations that are always a television or a TV box. */
+const SCREENS = new Set(["webostv", "samsungtv", "roku", "androidtv", "androidtv_remote", "apple_tv", "braviatv", "vizio", "philips_js", "panasonic_viera", "hisense_aehw4a1", "firetv", "nvidia_shield"]);
+
 export class Media {
   private ha: HA;
   private devices: Devices;
@@ -158,7 +161,9 @@ export class Media {
   async sources(controlId: string): Promise<MediaSources> {
     const p = await this.devices.player(controlId);
     const a = this.ha.states.get(p.entityId)?.attributes ?? {};
-    const out: MediaSources = { favourites: [], playlists: [], inputs: [], radio: await this.hasRadio(), siriusxm: false, spotify: false };
+    // A television or TV box plays its own apps: music stations are for speakers.
+    const screen = SCREENS.has(p.integration) || a.device_class === "tv";
+    const out: MediaSources = { favourites: [], playlists: [], inputs: [], radio: screen ? false : await this.hasRadio(), siriusxm: false, spotify: false, ...(screen ? { screen: true } : {}) };
     const list: string[] = Array.isArray(a.source_list) ? a.source_list : [];
 
     if (p.integration === "sonos" && p.host) {

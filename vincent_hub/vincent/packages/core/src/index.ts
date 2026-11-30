@@ -178,6 +178,8 @@ export interface MediaSources {
   /** How many app logos the hub is still looking up: ask again in a little while for them. */
   logosWaiting?: number;
   inputs: MediaItem[];
+  /** A television or TV box: it is offered its apps and inputs, not music stations. */
+  screen?: boolean;
   /** False when internet radio is not available on this hub. */
   radio: boolean;
   /** True when the household has SiriusXM (a saved SiriusXM station): the whole channel guide can be played. */
