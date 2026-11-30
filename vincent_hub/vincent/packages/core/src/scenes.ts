@@ -12,7 +12,9 @@ import type { Control, ControlRequest, Device, Room } from "./index.ts";
 /** A scene's room when it is for the whole home. */
 export const WHOLE_HOME = "";
 /** Whether a scene shows in this room's row: the room's own, or one made for several rooms that include it. */
-export const sceneIn = (s: { room: string; rooms?: string[] }, room: string): boolean => (s.rooms?.length ? room !== WHOLE_HOME && s.rooms.includes(room) : s.room === room);
+export const sceneIn = (s: { room: string; rooms?: string[]; steps?: unknown[]; announce?: unknown; notify?: unknown; auto?: string }, room: string): boolean => !alertOnly(s) && (s.rooms?.length ? room !== WHOLE_HOME && s.rooms.includes(room) : s.room === room);
+/** A scene that only lets people know (a notification) and sets nothing: it is not a button to tap, so it is listed apart. */
+export const alertOnly = (s: { steps?: unknown[]; announce?: unknown; notify?: unknown; auto?: string }): boolean => !!s.notify && !s.steps?.length && !s.announce && !s.auto;
 
 export interface Scene {
   id: string;
@@ -27,6 +29,12 @@ export interface Scene {
   announce?: { text: string; to: string[] };
   /** When it runs by itself, if it does. */
   when?: SceneWhen;
+  /** More times it runs by itself: "at 10 PM, or when the front door is locked". Any one of them runs it. */
+  also?: SceneWhen[];
+  /** Minutes after running that it puts back what it changed (the porch light on for 15 minutes), if it does. */
+  lasts?: number;
+  /** A notification sent to the household's phones and tablets when it runs. `to` = device ids; empty = all of them. */
+  notify?: { text: string; to: string[] };
   /** What the household says to a host to run it, beyond its name: "load up PlayStation". */
   says?: string[];
   /** "off" = the home's own Everything off: its steps are worked out afresh each time, so lights and speakers added later are included. */
@@ -105,6 +113,8 @@ export interface SceneWhen {
   between?: { from: string; to: string };
   /** For at = "event": it only counts while the sun is down. */
   dark?: boolean;
+  /** For at = "event": it runs only once the thing has stayed that way this many minutes ("the garage has been open for 15 minutes"). */
+  held?: number;
   /** "HH:MM", 24-hour, for at = "time". */
   time: string;
   /** Minutes after (or, negative, before) the sun, for at = "sunrise" / "sunset". */
@@ -116,6 +126,24 @@ export interface SceneWhen {
 export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding";
 const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung" };
 export const triggerWords = (to: TriggerTo): string => TRIGGER_WORDS[to] ?? "";
+/** Whether a thing can be waited on to STAY a way for a while (a door left open), not only to become it. */
+export const canHold = (to: TriggerTo): boolean => to !== "motion" && to !== "ding";
+/** The choices for "has stayed that way for…", and for "turn it back after…", in minutes. */
+export const HOLD_MINUTES = [5, 10, 15, 30, 60];
+export const LAST_MINUTES = [5, 10, 15, 30, 60, 120];
+/** "15 minutes", "1 hour", "2 hours". */
+export function spanWords(m: number): string { return m % 60 === 0 ? `${m / 60} ${m === 60 ? "hour" : "hours"}` : `${m} ${m === 1 ? "minute" : "minutes"}`; }
+/** Every time a scene runs by itself, its first and the "or also" ones, switched on. */
+export const sceneWhens = (s: { when?: SceneWhen; also?: SceneWhen[] }): SceneWhen[] => [s.when, ...(s.also ?? [])].filter((w): w is SceneWhen => !!w?.on);
+/** The notification a scene would send, worked out from what sets it off: "The garage door has been open for 15 minutes." */
+export function alertSuggestion(when?: SceneWhen): string {
+  const ev = when?.at === "event" ? when.event : undefined;
+  if (!ev) return when?.on ? "It's time." : "";
+  const name = ev.name.replace(/^./, (c) => c.toUpperCase());
+  if (ev.to === "ding") return `Someone rang the doorbell at ${ev.name}.`;
+  if (ev.to === "motion") return `${name} sees someone or something moving.`;
+  return when!.held ? `${name} has been ${ev.to} for ${spanWords(when!.held)}.` : `${name} ${triggerWords(ev.to).replace(/^opens$/, "is open").replace(/^closes$/, "is closed").replace(/^is switched /, "is ")}.`;
+}
 export const isTriggerTo = (v: unknown): v is TriggerTo => typeof v === "string" && v in TRIGGER_WORDS;
 /** What each kind of thing can do that a scene can wait for. */
 export function triggerChoices(c: Control): TriggerTo[] {
@@ -521,6 +549,7 @@ export const SCENE_ICONS: Record<string, string> = {
   trophy: "M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.500 20h7M10 17h4",
   music: "M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
   spark: "M12 3v6M12 15v6M3 12h6M15 12h6M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500a2 2 0 0 0 4 0"
 };
 
 // Colours and whites a light can be given. A short, named set: easier to choose from than a colour wheel, and a scene can say its name.
@@ -603,7 +632,7 @@ const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function whenWords(when: SceneWhen): string {
   const d = [...new Set(when.days)].sort();
   const days = d.length === 7 ? "Every day" : d.join() === "1,2,3,4,5" ? "Weekdays" : d.join() === "0,6" ? "Weekends" : d.map((n) => DAY_NAMES[n]).join(", ");
-  if (when.at === "event") return when.event ? `When ${when.event.name} ${triggerWords(when.event.to)}${d.length === 7 ? "" : `, ${days.toLowerCase()}`}${when.between ? `, between ${clock(when.between.from)} and ${clock(when.between.to)}` : ""}${when.dark ? ", after dark" : ""}` : "When something happens";
+  if (when.at === "event") return when.event ? `When ${when.event.name} ${when.held && canHold(when.event.to) ? `has been ${when.event.to} for ${spanWords(when.held)}` : triggerWords(when.event.to)}${d.length === 7 ? "" : `, ${days.toLowerCase()}`}${when.between ? `, between ${clock(when.between.from)} and ${clock(when.between.to)}` : ""}${when.dark ? ", after dark" : ""}` : "When something happens";
   if (when.at === "time") {
     const [h, m] = when.time.split(":").map(Number);
     return `${days} at ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;

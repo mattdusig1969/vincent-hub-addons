@@ -278,9 +278,9 @@ export const store = {
   },
   get scenesRefused(): string[] { return saved.scenesRefused ?? []; },
   /** Saves a new scene (no id) or changes one. Returns its id, or "" when the one to change is gone. */
-  saveScene(sc: { id?: string; name: string; room: string; rooms?: string[]; announce?: { text: string; to: string[] }; icon: string; steps: ControlRequest[]; when?: SceneWhen; says?: string[]; auto?: "off"; except?: string[] }): string {
+  saveScene(sc: { id?: string; name: string; room: string; rooms?: string[]; announce?: { text: string; to: string[] }; notify?: { text: string; to: string[] }; icon: string; steps: ControlRequest[]; when?: SceneWhen; also?: SceneWhen[]; lasts?: number; says?: string[]; auto?: "off"; except?: string[] }): string {
     const list = (saved.scenes ??= []);
-    const clean = { name: sc.name.trim().slice(0, 30) || "Scene", room: sc.room, ...(sc.rooms && sc.rooms.length > 1 && !sc.room ? { rooms: sc.rooms } : {}), icon: sc.icon, steps: sc.steps, ...(sc.announce ? { announce: sc.announce } : {}), ...(sc.when ? { when: sc.when } : {}), ...(sc.says?.length ? { says: sc.says } : {}), ...(sc.auto ? { auto: sc.auto, except: sc.except ?? [] } : {}) };
+    const clean = { name: sc.name.trim().slice(0, 30) || "Scene", room: sc.room, ...(sc.rooms && sc.rooms.length > 1 && !sc.room ? { rooms: sc.rooms } : {}), icon: sc.icon, steps: sc.steps, ...(sc.announce ? { announce: sc.announce } : {}), ...(sc.when ? { when: sc.when } : {}), ...(sc.also?.length ? { also: sc.also } : {}), ...(sc.lasts ? { lasts: sc.lasts } : {}), ...(sc.notify ? { notify: sc.notify } : {}), ...(sc.says?.length ? { says: sc.says } : {}), ...(sc.auto ? { auto: sc.auto, except: sc.except ?? [] } : {}) };
     if (sc.id) {
       const at = list.findIndex((x) => x.id === sc.id);
       if (at < 0) return "";

@@ -4,7 +4,10 @@
  */
 import { randomBytes } from "node:crypto";
 import type { ControlRequest, Device, SceneWhen, TriggerTo } from "../../../packages/core/src/index.ts";
-import { ROOM_KINDS, SCENE_ICONS, isTriggerTo, sceneCan, stepFits, stepNow } from "../../../packages/core/src/index.ts";
+import { HOLD_MINUTES, LAST_MINUTES, ROOM_KINDS, SCENE_ICONS, canHold, isTriggerTo, sceneCan, stepFits, stepNow } from "../../../packages/core/src/index.ts";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { dir } from "./store.ts";
 import type { Devices } from "./devices.ts";
 import type { Media } from "./media.ts";
 
@@ -26,8 +29,15 @@ export function cleanWhen(raw: any): SceneWhen | undefined {
   const offset = Math.max(-180, Math.min(180, Math.round(Number(raw.offset) || 0)));
   const hhmm = (v: unknown) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : "");
   const between = event && raw.between && hhmm(raw.between.from) && hhmm(raw.between.to) && raw.between.from !== raw.between.to ? { from: hhmm(raw.between.from), to: hhmm(raw.between.to) } : undefined;
-  return { on: !!raw.on && days.length > 0 && (raw.at !== "event" || !!event), at, time, offset, days, ...(event ? { event } : {}), ...(between ? { between } : {}), ...(event && raw.dark === true ? { dark: true } : {}) };
+  const held = event && canHold(event.to) && HOLD_MINUTES.includes(Number(raw.held)) ? Number(raw.held) : 0;
+  return { on: !!raw.on && days.length > 0 && (raw.at !== "event" || !!event), at, time, offset, days, ...(event ? { event } : {}), ...(between ? { between } : {}), ...(event && raw.dark === true ? { dark: true } : {}), ...(held ? { held } : {}) };
 }
+/** The "or also" times, kept only when they are on: at most three more. */
+export const cleanAlso = (raw: unknown): SceneWhen[] => (Array.isArray(raw) ? raw : []).map(cleanWhen).filter((w): w is SceneWhen => !!w?.on).slice(0, 3);
+/** "Turn it back after", in minutes: one of the offered choices, or none. */
+export const cleanLasts = (raw: unknown): number => (LAST_MINUTES.includes(Number(raw)) ? Number(raw) : 0);
+/** A scene's notification: its words, and the phones and tablets it goes to (none named = all). */
+export const cleanNotify = (raw: any): { text: string; to: string[] } | undefined => cleanAnnounce(raw);
 
 /** A scene's announcement as the app sent it: the words, and the phones and tablets it is said on (none named = all). */
 export function cleanAnnounce(raw: any): { text: string; to: string[] } | undefined {
@@ -58,18 +68,69 @@ export function cleanSteps(raw: unknown): ControlRequest[] {
   return out;
 }
 
+/**
+ * A scene that lasts a while (the porch light on for 15 minutes) and the moment it puts things back. Kept on disk,
+ * so an update or a restart in between still puts them back. `set` is what the scene set: a thing changed by someone
+ * since is left as they left it.
+ */
+interface Back { scene: string; name: string; at: number; before: ControlRequest[]; set: ControlRequest[] }
+const BACKS = join(dir, "scene-backs.json");
+
+/** Whether a thing is still as a scene set it, so putting it back would not undo someone's own change. */
+function stillAsSet(step: ControlRequest, c: Device["controls"][number]): boolean {
+  const now = stepNow(c);
+  if (!now) return false;
+  if (step.action === "brightness") return now.action === "brightness" ? Math.abs((now.value ?? 0) - (step.value ?? 0)) <= 4 : now.action === "on";
+  if (step.action === "on") return now.action === "on" || now.action === "brightness" || (now.action === "play" && c.kind === "media");
+  if (step.action === "play") return c.kind === "media" && now.action !== "pause" && now.action !== "off";
+  return now.action === step.action;
+}
+
 export class Scenes {
   private devices: Devices;
   private media: Media;
   private undo = new Map<string, { steps: ControlRequest[]; until: number }>();
-  constructor(devices: Devices, media: Media) { this.devices = devices; this.media = media; }
+  private backs: Back[] = [];
+  constructor(devices: Devices, media: Media) {
+    this.devices = devices; this.media = media;
+    try { if (existsSync(BACKS)) this.backs = JSON.parse(readFileSync(BACKS, "utf8")); } catch { this.backs = []; }
+    setInterval(() => this.backsDue().catch(() => {}), 15_000);
+  }
+  private saveBacks() { try { writeFileSync(BACKS, JSON.stringify(this.backs)); } catch { /* next time */ } }
+  /** The scenes waiting to put things back, for showing ("Porch light goes back at 9:15"). */
+  waiting(): { scene: string; at: number }[] { return this.backs.map((b) => ({ scene: b.scene, at: b.at })); }
 
-  /** Sets everything the steps name. Returns how many did not take, and a ticket to put the room back as it was. */
-  async run(steps: ControlRequest[]): Promise<{ done: number; failed: number; undo: string }> {
+  /** Puts back what each lasting scene changed, once its time is up. */
+  private async backsDue() {
+    const due = this.backs.filter((b) => b.at <= Date.now());
+    if (!due.length) return;
+    this.backs = this.backs.filter((b) => b.at > Date.now());
+    this.saveBacks();
+    const all = await this.devices.all();
+    for (const b of due) {
+      const now = this.known(b.set, all);
+      const keep = b.before.filter((x) => now.some((n) => n.step.id === x.id && stillAsSet(n.step, n.c)));
+      const failed = await this.send(this.known(keep, all).map((l) => l.step));
+      console.log(`[scenes] "${b.name}" put back ${keep.length - failed} of ${b.before.length}${keep.length < b.before.length ? ` (${b.before.length - keep.length} changed since, left as they are)` : ""}`);
+    }
+  }
+
+  /**
+   * Sets everything the steps name. Returns how many did not take, and a ticket to put the room back as it was.
+   * `lasts` (minutes): put things back after that long. A scene set off again while it is waiting only waits longer,
+   * so a light kept on by someone moving stays on, and goes back to how it was before the first time.
+   */
+  async run(steps: ControlRequest[], lasting?: { scene: string; name: string; minutes: number }): Promise<{ done: number; failed: number; undo: string }> {
     const all = await this.devices.all();
     const live = this.known(steps, all);
     // How each thing is now, so it can be put back.
     const before = live.map(({ c }) => stepNow(c)).filter((s): s is ControlRequest => !!s);
+    if (lasting?.minutes) {
+      const at = Date.now() + lasting.minutes * 60_000, was = this.backs.find((b) => b.scene === lasting.scene);
+      if (was) was.at = at;
+      else this.backs.push({ scene: lasting.scene, name: lasting.name, at, before, set: live.map((l) => l.step) });
+      this.saveBacks();
+    }
     const failed = await this.send(live.map((l) => l.step));
     const undo = randomBytes(8).toString("hex");
     for (const [k, v] of this.undo) if (v.until < Date.now()) this.undo.delete(k);

@@ -40,6 +40,7 @@
  *   POST /api/adding {brand, rooms}  start adding one -> a Step; POST /api/adding/:flow/answer|poll|cancel
  *   POST /api/matter {code}          add a device by its Matter code
  *   POST /api/place {items}          several devices at once: add each to its rooms, or leave it out
+ *   POST /api/alerts                 {token} this phone or tablet may be sent notifications; GET which can be reached
  *   POST /api/nowplaying             {kind, token, activity} an iPhone's Lock Screen card; GET how it is going
  *   GET  /api/events                 server-sent "changed" whenever the app should re-read
  *   GET  /api/intercom/listen?room=  this screen's line for announcements and calls; POST /api/intercom/announce, /call, /call/:id/answer|signal|end; GET /api/intercom/clip/:id
@@ -78,13 +79,14 @@ import { Network } from "./network.ts";
 import { erase, erasePreview, report } from "./upkeep.ts";
 import { MatterKeeper } from "./matter.ts";
 import { changes } from "./changes.ts";
-import { Scenes, cleanAnnounce, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
+import { Scenes, cleanAlso, cleanAnnounce, cleanLasts, cleanNotify, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
+import { Alerts } from "./alerts.ts";
 import { store } from "./store.ts";
 import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -93,6 +95,7 @@ const devices = new Devices(ha);
 const media = new Media(ha, devices);
 const cameras = new Cameras(ha, devices, dataDir);
 const scenes = new Scenes(devices, media);
+const alerts = new Alerts();
 /** The home's scenes as they stand now: Everything off is worked out from the devices in the home this minute. */
 /** The home's own Everything off: changing it used to freeze it, so things added afterwards were left on. It is the home's own again. */
 const isOffScene = (x: Scene) => x.auto === "off" || (x.id === "everything-off" && !x.room);
@@ -100,6 +103,17 @@ const isOffScene = (x: Scene) => x.auto === "off" || (x.id === "everything-off" 
 const offSteps = (x: Scene, all: Device[]) => { const out = new Set(x.except ?? []), own = x.auto === "off" ? x.steps : []; return [...everythingOff(all).filter((a) => !out.has(a.id) && !own.some((o) => o.id === a.id)), ...own]; };
 const scenesNow = async (): Promise<Scene[]> => { const list = store.scenes(); if (!list.some(isOffScene)) return list; const all = await devices.all(); return list.map((x) => (isOffScene(x) ? { ...x, auto: "off" as const, steps: offSteps(x, all) } : x)); };
 const intercom = new Intercom((id) => store.rooms().find((r) => r.id === id)?.name ?? "");
+/**
+ * A scene runs: what it says aloud, its notification, then what it sets (and, if it lasts a while, when it puts things
+ * back). Used for a tap, a time of day and something happening alike, so all three do the same.
+ */
+function sceneFires(s: Scene, why: string): Promise<{ done: number; failed: number; undo: string }> {
+  sceneSays(s);
+  if (s.notify?.text) alerts.send(s.notify.to, s.name, s.notify.text, s.id).catch((e: Error) => console.log(`[scenes] "${s.name}" could not notify: ${e.message}`));
+  return scenes.run(s.steps, s.lasts ? { scene: s.id, name: s.name, minutes: s.lasts } : undefined)
+    .then((r) => { if (s.steps.length) console.log(`[scenes] "${s.name}" ran (${why}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`); return r; });
+}
+
 /** A scene's announcement: its words, in the home's host's voice, on the phones and tablets it names (where Vincent is open). */
 function sceneSays(s: { name: string; announce?: { text: string; to: string[] } }): void {
   if (!s.announce?.text) return;
@@ -247,28 +261,36 @@ setInterval(async () => {
 }, 2 * 60_000);
 // Scenes set off by something happening (a door opens, a lock is unlocked, the doorbell is rung). Looked at every two
 // seconds while any scene waits for one: a scene runs when its thing BECOMES what it waits for, on the days chosen, and
-// not again within a minute (so one that switches its own trigger cannot run round in a circle).
+// not again within a minute (so one that switches its own trigger cannot run round in a circle). One that waits for a
+// thing to STAY a way ("the garage has been open for 15 minutes") runs once that long has passed, once for each time.
 const triggerWas = new Map<string, string>(), triggerRan = new Map<string, number>();
+const triggerSince = new Map<string, { v: string; at: number }>(), heldDone = new Set<string>();
 setInterval(async () => {
   if (!ha.connected || !store.setUp) return;
   try {
-    const waiting = (await scenesNow()).filter((s) => s.when?.on && s.when.at === "event" && s.when.event);
-    if (!waiting.length) { triggerWas.clear(); return; }
+    const waiting = (await scenesNow()).flatMap((s) => sceneWhens(s).map((w, i) => ({ s, w, key: `${s.id}#${i}` }))).filter((x) => x.w.at === "event" && x.w.event);
+    if (!waiting.length) { triggerWas.clear(); triggerSince.clear(); heldDone.clear(); return; }
     const all = await devices.all(), now = Date.now(), zone = store.place?.timeZone || ha.timeZone;
     const state = new Map<string, string>();
-    for (const d of all) for (const c of d.controls) if (waiting.some((s) => s.when!.event!.id === c.id) && c.available !== false) state.set(c.id, triggerState(c));
-    for (const s of waiting) {
-      const ev = s.when!.event!, cur = state.get(ev.id), was = triggerWas.get(ev.id);
-      if (cur === undefined || was === undefined || cur === was) continue;
-      // A camera's state is its latest event and when; anything else is the one word it waits for.
-      const hit = ev.to === "motion" || ev.to === "ding" ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
-      if (!hit || !whenAllows(s.when!, now, zone, sunTimes()) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
+    for (const d of all) for (const c of d.controls) if (waiting.some((x) => x.w.event!.id === c.id) && c.available !== false) state.set(c.id, triggerState(c));
+    for (const [id, v] of state) if (triggerSince.get(id)?.v !== v) triggerSince.set(id, { v, at: now });
+    for (const { s, w, key } of waiting) {
+      const ev = w.event!, cur = state.get(ev.id), was = triggerWas.get(ev.id);
+      if (cur === undefined) continue;
+      let hit: boolean;
+      if (w.held) {
+        if (cur !== ev.to) { heldDone.delete(key); continue; }
+        hit = !heldDone.has(key) && now - (triggerSince.get(ev.id)?.at ?? now) >= w.held * 60_000;
+      } else {
+        if (was === undefined || cur === was) continue;
+        // A camera's state is its latest event and when; anything else is the one word it waits for.
+        hit = ev.to === "motion" || ev.to === "ding" ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
+      }
+      if (!hit || !whenAllows(w, now, zone, sunTimes()) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
+      if (w.held) heldDone.add(key);
       triggerRan.set(s.id, now);
-      changes.add("Vincent", `Ran "${s.name}": ${whenWords(s.when!).replace(/^When /, "")}`, "scenes");
-      sceneSays(s);
-      scenes.run(s.steps)
-        .then((r) => console.log(`[scenes] "${s.name}" ran (${whenWords(s.when!)}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`))
-        .catch((e: Error) => console.log(`[scenes] "${s.name}" did not run when set off: ${e.message}`));
+      changes.add("Vincent", `Ran "${s.name}": ${whenWords(w).replace(/^When /, "")}`, "scenes");
+      sceneFires(s, whenWords(w)).catch((e: Error) => console.log(`[scenes] "${s.name}" did not run when set off: ${e.message}`));
     }
     for (const [id, v] of state) triggerWas.set(id, v);
   } catch { /* next time */ }
@@ -300,15 +322,14 @@ function sunTimes(): SunTimes | undefined {
 setInterval(async () => {
   if (!ha.connected || !store.setUp) return;
   const now = Date.now(), zone = store.place?.timeZone || ha.timeZone, today = dayKey(now, zone);
-  for (const s of await scenesNow()) {
-    if (!whenDue(s.when, now, zone, sunTimes()) || store.sceneRan(s.id) === today) continue;
-    store.setSceneRan(s.id, today);
+  for (const s of await scenesNow()) sceneWhens(s).forEach((w, i) => {
+    // Each time of day is its own: the first keeps the scene's own key, so schedules saved before stay as they were.
+    const key = i ? `${s.id}#${i}` : s.id;
+    if (!whenDue(w, now, zone, sunTimes()) || store.sceneRan(key) === today) return;
+    store.setSceneRan(key, today);
     changes.add("Vincent", `Ran "${s.name}" on its schedule`, "scenes");
-    sceneSays(s);
-    scenes.run(s.steps)
-      .then((r) => console.log(`[scenes] "${s.name}" ran on its schedule (${whenWords(s.when!)}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`))
-      .catch((e: Error) => console.log(`[scenes] "${s.name}" did not run on its schedule: ${e.message}`));
-  }
+    sceneFires(s, whenWords(w)).catch((e: Error) => console.log(`[scenes] "${s.name}" did not run on its schedule: ${e.message}`));
+  });
 }, 30_000);
 
 ha.start();
@@ -592,6 +613,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/wake") { const b = await body(req); console.log(`[wake] ${me.name}: "hey ${String(b.who ?? "").slice(0, 20)}"${b.said ? ` then "${String(b.said).slice(0, 80)}"` : ""}`); return json(res, 200, { ok: true }); }
   // Starred music: kept on the hub so a person's phone and tablet show the same list.
   // The Lock Screen card: the phone hands over what Apple needs to reach it; GET says how it is going.
+  // A phone or tablet that may be sent notifications: its push token. GET says which devices can be reached.
+  if (path === "/api/alerts") return m === "POST" ? json(res, 200, { ok: alerts.register(me.id, (await body(req)).token) }) : json(res, 200, { reachable: alerts.reachable(), me: alerts.reachable().includes(me.id), recent: alerts.recent });
   if (path === "/api/nowplaying") return m === "POST" ? json(res, 200, { ok: nowPlaying.register(me.id, await body(req)) }) : json(res, 200, nowPlaying.status());
   if (path === "/api/stars") {
     if (m === "POST") {
@@ -702,11 +725,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     // What it says aloud: the saved scene's, or (trying one out before saving) what was sent with it.
     const says_ = saved?.announce ?? (b.id ? undefined : cleanAnnounce(b.announce));
     if (says_) sceneSays({ name: saved?.name ?? "A scene being tried", announce: says_ });
+    // Its notification too: the saved scene's, or (trying one out) the one being made, so it can be seen to arrive.
+    const tell = saved?.notify ?? (b.id ? undefined : cleanNotify(b.notify));
+    if (tell) alerts.send(tell.to, saved?.name ?? (String(b.name ?? "").trim().slice(0, 30) || "Vincent"), tell.text, saved?.id).catch(() => {});
     // The owner's rules hold inside a scene too: the parts this device may not control are left out.
     const all = await devices.all(), kindOfStep = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? "";
     const allowed = steps.filter((st) => !barred(kindOfStep(st.id)));
     if (!allowed.length && steps.length) return json(res, 403, { code: "rule", error: "This device is not allowed to control anything in that scene." });
-    const r = await scenes.run(allowed);
+    const lasts = saved?.lasts ?? (b.id ? 0 : cleanLasts(b.lasts));
+    const r = await scenes.run(allowed, lasts && allowed.length ? { scene: saved?.id ?? `try-${me.id}`, name: saved?.name ?? "A scene being tried", minutes: lasts } : undefined);
     if (b.id) say(`Ran the scene "${store.scenes().find((x) => x.id === b.id)?.name ?? ""}"`, "scenes");
     return json(res, 200, { ok: true, ...r, ...(allowed.length < steps.length ? { message: `${steps.length - allowed.length} part${steps.length - allowed.length === 1 ? "" : "s"} left out: this device is not allowed to control them.` } : {}) });
   }
@@ -738,8 +765,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     // A scene for several rooms: kept with the rooms it is for, and shown in each.
     const rooms = !room && Array.isArray(b.rooms) ? [...new Set((b.rooms as unknown[]).map(String))].filter((id) => store.rooms().some((r) => r.id === id)) : [];
     const steps = cleanSteps(b.steps);
-    const announce = cleanAnnounce(b.announce);
-    if (!steps.length && !announce) return json(res, 400, { error: "A scene needs at least one thing to set, or something to say." });
+    const announce = cleanAnnounce(b.announce), notify = cleanNotify(b.notify);
+    if (!steps.length && !announce && !notify) return json(res, 400, { error: "A scene needs at least one thing to set, something to say, or a notification to send." });
     // Everything off stays the home's own when it is changed: only what was taken out, set differently or added is kept, so later devices still join it.
     const was = b.id ? store.scenes().find((x) => x.id === String(b.id)) : undefined;
     let keep = steps, off: { auto?: "off"; except?: string[] } = {};
@@ -748,12 +775,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       keep = steps.filter((st) => !auto.some((a) => a.id === st.id && a.action === st.action));
       off = { auto: "off", except: auto.filter((a) => !steps.some((st) => st.id === a.id)).map((a) => a.id) };
     }
-    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, announce, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), says: cleanSays(b.says), ...off });
+    const id = store.saveScene({ id: b.id ? String(b.id) : undefined, name: String(b.name ?? ""), room, rooms, announce, icon: sceneIcon(b.icon), steps: keep, when: cleanWhen(b.when), also: cleanAlso(b.also), lasts: cleanLasts(b.lasts), notify, says: cleanSays(b.says), ...off });
     if (!id) return json(res, 404, { error: "That scene is gone." });
     { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${sc.rooms?.length ? sc.rooms.map((x) => roomWord(x)).join(" and ") : roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
     // A schedule set for a moment that has only just passed starts tomorrow; it does not fire the instant it is saved.
     const zone = store.place?.timeZone || ha.timeZone;
     if (whenDue(cleanWhen(b.when), Date.now(), zone, sunTimes())) store.setSceneRan(id, dayKey(Date.now(), zone));
+    cleanAlso(b.also).forEach((w, i) => { if (whenDue(w, Date.now(), zone, sunTimes())) store.setSceneRan(`${id}#${i + 1}`, dayKey(Date.now(), zone)); });
     changed();
     return json(res, 200, { ok: true, id });
   }
