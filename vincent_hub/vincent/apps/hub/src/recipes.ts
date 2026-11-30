@@ -121,7 +121,7 @@ export async function readPage(url: string, refused?: (host: string) => void): P
   };
 }
 
-const cardOf = (r: Recipe, kept: boolean): RecipeCard => ({ id: r.id, title: r.title, image: r.image, site: r.site, url: r.url, minutes: r.minutes, serves: r.serves, ...(kept ? { kept: true } : {}) });
+const cardOf = (r: Recipe, kept: boolean, warns: string[] = []): RecipeCard => ({ id: r.id, title: r.title, image: r.image, site: r.site, url: r.url, minutes: r.minutes, serves: r.serves, ...(kept ? { kept: true } : {}), ...(warns.length ? { warns } : {}) });
 
 export class Recipes {
   /** Sites that would not let the hub read their pages (they answer "forbidden"): not asked for again until the hub restarts. */
@@ -134,6 +134,8 @@ export class Recipes {
   private found = new Map<string, { r: Recipe; at: number }>();
   /** Pages already shown to each device lately, so "something else" brings something else. */
   private shown = new Map<string, { urls: string[]; at: number }>();
+  /** Recipes found lately that contain one of the household's allergies, by device: not shown, but there if the person says "show me anyway". */
+  private aside = new Map<string, { recipes: Recipe[]; at: number }>();
 
   constructor() {
     try { if (existsSync(FILE)) { const j = JSON.parse(readFileSync(FILE, "utf8")); this.saved = Array.isArray(j.recipes) ? j.recipes : []; this.food = { ...FOOD_DEFAULT, ...(j.food ?? {}) }; this.at = Number(j.at) || 0; } }
@@ -158,12 +160,21 @@ export class Recipes {
   }
 
   /** Real recipes for what was asked for, read from their own pages. `device` keeps "something else" from repeating itself. */
-  async find(request: string, o: { serves?: number; device?: string }): Promise<{ cards: RecipeCard[]; recipes: Recipe[]; dropped: number }> {
+  async find(request: string, o: { serves?: number; device?: string; anyway?: boolean }): Promise<{ cards: RecipeCard[]; recipes: Recipe[]; aside: { title: string; contains: string[] }[] }> {
     const ask = request.trim().slice(0, 200);
     if (!ask) throw new RecipeRefusal("Say what kind of dish to look for.");
     for (const [k, v] of this.found) if (Date.now() - v.at > 6 * 3600_000) this.found.delete(k);
+    const kept = (x: Recipe) => this.saved.some((s) => s.id === x.id);
+    // "Show me anyway": the ones just set aside for an allergy, shown with a warning, without searching again.
+    const held = o.device ? this.aside.get(o.device) : undefined;
+    if (o.anyway && held && Date.now() - held.at < 30 * 60_000) {
+      this.aside.delete(o.device!);
+      const pick = held.recipes.slice(0, 5);
+      for (const x of pick) this.found.set(x.id, { r: x, at: Date.now() });
+      return { cards: pick.map((x) => cardOf(x, kept(x), recipeWarnings(x, this.food.allergies))), recipes: pick, aside: [] };
+    }
     const f = this.food, before = (o.device && this.shown.get(o.device)?.at && Date.now() - this.shown.get(o.device)!.at < 2 * 3600_000 ? this.shown.get(o.device)!.urls : []);
-    const needs = [f.allergies.length ? `Nobody may eat: ${f.allergies.join(", ")} (allergies: the recipe must not contain them).` : "", f.avoid.length ? `They prefer not to eat: ${f.avoid.join(", ")}.` : ""].filter(Boolean).join(" ");
+    const needs = [f.allergies.length && !o.anyway ? `Nobody may eat: ${f.allergies.join(", ")} (allergies: the recipe must not contain them).` : "", f.avoid.length ? `They prefer not to eat: ${f.avoid.join(", ")}.` : ""].filter(Boolean).join(" ");
     // Up to two searches: a second one when the first found fewer than three pages that really hold a recipe.
     const read: Recipe[] = [], tried: string[] = [];
     for (let round = 0; round < 2 && read.length < 3; round++) {
@@ -193,15 +204,19 @@ Reply with only the full address of each page, one per line, nothing else.`;
     }
     const urls = tried;
     // An allergy is a rule: a recipe that contains one is not offered at all.
-    const safe = read.filter((x) => !recipeWarnings(x, f.allergies).length && !before.includes(x.url));
+    // Shown anyway when asked; otherwise held back, and the host is told what was held back and why.
+    const fresh = read.filter((x) => !before.includes(x.url));
+    const safe = o.anyway ? fresh : fresh.filter((x) => !recipeWarnings(x, f.allergies).length);
+    const unsafe = o.anyway ? [] : fresh.filter((x) => recipeWarnings(x, f.allergies).length);
+    if (o.device) { if (unsafe.length) this.aside.set(o.device, { recipes: unsafe, at: Date.now() }); else this.aside.delete(o.device); }
     // Five at most, and no more than two from one site while others are on offer.
     const pick: Recipe[] = [], per = new Map<string, number>();
     for (const x of safe) if (pick.length < 5 && (per.get(x.site) ?? 0) < 2) { pick.push(x); per.set(x.site, (per.get(x.site) ?? 0) + 1); }
     for (const x of safe) if (pick.length < 5 && !pick.includes(x)) pick.push(x);
     for (const x of pick) this.found.set(x.id, { r: x, at: Date.now() });
     if (o.device) this.shown.set(o.device, { urls: [...before, ...pick.map((x) => x.url), ...urls].slice(-60), at: Date.now() });
-    console.log(`[recipes] "${ask}": ${urls.length} pages, ${read.length} recipes, ${read.length - safe.length} set aside for allergies, ${pick.length} offered`);
-    return { cards: pick.map((x) => cardOf(x, this.saved.some((s) => s.id === x.id))), recipes: pick, dropped: read.length - safe.length };
+    console.log(`[recipes] "${ask}": ${urls.length} pages, ${read.length} recipes, ${unsafe.length} set aside for allergies, ${pick.length} offered`);
+    return { cards: pick.map((x) => cardOf(x, kept(x), recipeWarnings(x, f.allergies))), recipes: pick, aside: unsafe.slice(0, 6).map((x) => ({ title: x.title, contains: recipeWarnings(x, f.allergies) })) };
   }
 
   /** A recipe found lately, kept for good. Its picture is copied onto the hub. */

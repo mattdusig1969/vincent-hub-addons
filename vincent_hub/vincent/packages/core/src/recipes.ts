@@ -39,6 +39,8 @@ export interface RecipeCard {
   serves: number;
   /** Already among the household's recipes. */
   kept?: boolean;
+  /** The household's allergies it contains, when it was shown anyway. */
+  warns?: string[];
 }
 
 /** What the household eats. Allergies are rules; "avoid" is taste. */
