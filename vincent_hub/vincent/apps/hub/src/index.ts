@@ -57,6 +57,7 @@ import { extname, join, normalize } from "node:path";
 import { HA } from "./ha.ts";
 import { Devices } from "./devices.ts";
 import { Media, radio, thumb } from "./media.ts";
+import { appLogoNow } from "./applogos.ts";
 import { Cameras } from "./cameras.ts";
 import { Intercom } from "./intercom.ts";
 import { HouseLine } from "./houseline.ts";
@@ -557,8 +558,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const mine: ReturnType<typeof store.lookOf> = store.isOwner(key) ? (({ character, rotate }) => ({ ...(character ? { character } : {}), ...(rotate ? { rotate } : {}) }))(store.lookOf(key)) : store.lookOf(key);
   if (m === "GET" && path === "/api/devices")
     return json(res, 200, {
-      // A player showing no picture of its own (a radio station) wears the picture of what was started on it.
-      devices: (await devices.all()).map((d) => (d.controls.some((c) => c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id)) ? { ...d, controls: d.controls.map((c) => (c.kind === "media" && !c.art && c.state === "playing" && media.artFor(c.id) ? { ...c, art: media.artFor(c.id) } : c)) } : d)), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: !store.isOwner(key) && Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
+      // A player showing no picture of its own (a radio station) wears the picture of what was started on it; a TV box
+      // showing none (YouTube TV says nothing of the channel) wears the logo of the app it is in.
+      devices: (await devices.all()).map((d) => { const pic = (c: (typeof d.controls)[number]) => (c.kind === "media" && !c.art && c.state !== "off" ? (c.state === "playing" ? media.artFor(c.id) : undefined) ?? (c.app ? appLogoNow(c.app) : undefined) : undefined); return d.controls.some(pic) ? { ...d, controls: d.controls.map((c) => { const art = pic(c); return art ? { ...c, art } : c; }) } : d; }), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: !store.isOwner(key) && Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
       weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: store.place?.timeZone ?? "", contact: isUnlocked(key) ? store.contact : "" },
     });
   // A device's own look. The home's look belongs to the owner's device (set in /api/home, with the PIN); every other

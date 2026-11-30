@@ -59,3 +59,11 @@ export async function appLogos(names: string[]): Promise<{ logos: Record<string,
   for (let i = 0; i < 10 && want.some((n) => !known[n]); i++) await new Promise((r) => setTimeout(r, 250));
   return { logos: Object.fromEntries(names.filter((n) => known[n]?.url).map((n) => [n, known[n].url])), waiting: want.filter((n) => queue.includes(n)).length };
 }
+
+/** The logo for the app a box is showing, if known; an unknown app is looked up in the background for next time. */
+export function appLogoNow(name: string): string | undefined {
+  if (!name || NOT_AN_APP.test(name.trim())) return undefined;
+  const k = known[name];
+  if (!k || (!k.url && Date.now() - k.at > MISS_AGAIN_MS)) { if (!queue.includes(name)) queue.push(name); void work(); }
+  return k?.url || undefined;
+}
