@@ -41,6 +41,8 @@ export interface RecipeCard {
   kept?: boolean;
   /** The household's allergies it contains, when it was shown anyway. */
   warns?: string[];
+  /** Foods the household would rather not have, that it contains: still offered, marked. */
+  mild?: string[];
 }
 
 /** What the household eats. Allergies are rules; "avoid" is taste. */
