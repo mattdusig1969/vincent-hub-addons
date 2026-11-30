@@ -40,6 +40,8 @@
  *   POST /api/adding {brand, rooms}  start adding one -> a Step; POST /api/adding/:flow/answer|poll|cancel
  *   POST /api/matter {code}          add a device by its Matter code
  *   POST /api/place {items}          several devices at once: add each to its rooms, or leave it out
+ *   GET  /api/guests | POST /api/guests {id?, name, from, to, rooms, use} · /api/guests/:id/end|delete · /api/guests/info  guest passes (PIN)
+ *   GET  /api/guest/peek?c= · POST /api/guest/join {code, name}  a guest's phone joins (no key); then GET /api/guest/home, POST /api/guest/control
  *   POST /api/alerts                 {token} this phone or tablet may be sent notifications; GET which can be reached
  *   POST /api/nowplaying             {kind, token, activity} an iPhone's Lock Screen card; GET how it is going
  *   GET  /api/events                 server-sent "changed" whenever the app should re-read
@@ -81,6 +83,7 @@ import { MatterKeeper } from "./matter.ts";
 import { changes } from "./changes.ts";
 import { Scenes, cleanAlso, cleanAnnounce, cleanLasts, cleanNotify, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
 import { Alerts } from "./alerts.ts";
+import { guestApi, guestOwner, guestPublic, type GuestDeps } from "./guests.ts";
 import { store } from "./store.ts";
 import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
@@ -439,8 +442,13 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (m === "GET" && path === "/api/backup/file") { if (!backup) return json(res, 404, { error: "not on a hub" }); return backup.send(new URL(req.url ?? "/", "http://hub").searchParams.get("pass") ?? "", res); }
 
+  // Guests: joining with a stay's code needs no key; a guest's key opens only the guest page. See guests.ts.
+  const guestDeps: GuestDeps = { store: { passes: () => store.passes(), savePass: (p) => store.savePass(p), pairGuest: (p, n) => store.pairGuest(p, n), get guestInfo() { return store.guestInfo; }, get homeName() { return store.homeName || ha.homeName; }, get character() { return store.character; }, rooms: () => store.rooms() }, devices, zone: () => store.place?.timeZone || ha.timeZone, json, body: (r) => body(r), log: (who, what) => changes.add(who, what) };
+  if (await guestPublic(req, res, path, guestDeps)) return;
+
   // Everything below is for paired devices only. (An event stream cannot send a header, so the key may ride in the address.)
   const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || new URL(req.url ?? "/", "http://hub").searchParams.get("k") || "";
+  { const g = store.guestOf(key); if (g) return guestApi(req, res, path, g, guestDeps); }
   if (!store.paired(key)) return json(res, 401, { code: "pair", error: "This device has not joined this home." });
   /** Writes one line in the home's change log, against this phone or tablet (and its person, when it has said who). */
   usedAt = Date.now();
@@ -1013,6 +1021,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return;
   }
   // Adding by brand, and answering what a maker asks.
+  // Guest passes: a stay with a start and an end. Behind the admin PIN.
+  if (await guestOwner(req, res, path, { ...guestDeps, setInfo: (i) => { store.setGuestInfo(i); changed(); }, remove: (id) => store.deletePass(id), say })) return;
   // The join PIN: what a new phone or tablet types to come in. The owner chooses it and can look it up here.
   if (path === "/api/join-pin") {
     const b = await body(req);

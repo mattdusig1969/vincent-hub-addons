@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, rmSync 
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import type { ControlRequest, ListStatus, Palette, Reminder, Repeat, Timer, Room, RoomKind, Scene, SceneWhen } from "../../../packages/core/src/index.ts";
+import type { ControlRequest, ListStatus, Palette, Reminder, Repeat, Timer, Room, RoomKind, Scene, SceneWhen, GuestPass, GuestInfo } from "../../../packages/core/src/index.ts";
 
 /** The parts of the look one phone or tablet may choose for itself. Anything left out follows the home. */
 export interface DeviceLook { theme?: string; palette?: Palette; style?: string; custom?: { font: string; shape: string; outfits?: Record<string, string> }; character?: string; rotate?: string; voices?: Record<string, { locale: string; voice: string }> }
@@ -40,6 +40,10 @@ interface Saved {
   paired?: Record<string, { name: string; since: string; person?: string; /** What this device may not control (rule ids). */ deny?: string[]; /** Set on the device that set the home up: its look is the home's look. */ owner?: boolean; /** This device's own look, where it differs from the home's. */ look?: DeviceLook }>;
   /** The PIN that lets a new phone or tablet join. Not the admin PIN: it opens no settings. Kept readable so the owner can look it up. */
   joinPin?: string;
+  /** Guest passes (a stay with a start and an end), what guests see, and the keys their phones were given. Kept apart from `paired`: a guest is never one of the household's devices. */
+  guestPasses?: GuestPass[];
+  guestInfo?: GuestInfo;
+  guestKeys?: Record<string, { pass: string; name: string; since: string }>;
   /** The rules a device starts with when it joins with the join PIN. The owner can change any one device afterwards. */
   joinDeny?: string[];
   /** Vincent's own rooms. Home Assistant allows one room per device; Vincent allows several. */
@@ -150,6 +154,21 @@ export const store = {
     save();
     return key;
   },
+  passes(): GuestPass[] { return saved.guestPasses ?? []; },
+  savePass(p: GuestPass): void { const list = (saved.guestPasses ??= []); const at = list.findIndex((x) => x.id === p.id); if (at >= 0) list[at] = p; else list.push(p); save(); },
+  /** A pass and every phone that joined with it, gone. */
+  deletePass(id: string): void { saved.guestPasses = (saved.guestPasses ?? []).filter((x) => x.id !== id); for (const [h, g] of Object.entries(saved.guestKeys ?? {})) if (g.pass === id) delete saved.guestKeys![h]; save(); },
+  get guestInfo(): GuestInfo { return saved.guestInfo ?? {}; },
+  setGuestInfo(i: GuestInfo): void { saved.guestInfo = i; save(); },
+  /** A guest's phone joins with a pass: it gets a key of its own, which only ever opens the guest's page. */
+  pairGuest(pass: string, name: string): string {
+    const key = randomBytes(24).toString("base64url");
+    (saved.guestKeys ??= {})[sha(key)] = { pass, name, since: new Date().toISOString() };
+    const p = saved.guestPasses?.find((x) => x.id === pass); if (p) p.joined = (p.joined ?? 0) + 1;
+    save();
+    return key;
+  },
+  guestOf(key: string): { pass: string; name: string; id: string } | undefined { const h = key ? sha(key) : "", g = h ? saved.guestKeys?.[h] : undefined; return g ? { ...g, id: h.slice(0, 16) } : undefined; },
   paired(key: string): boolean { return !!key && !!saved.paired?.[sha(key)]; },
   /** The phone or tablet a key belongs to: a short id that never changes, and the name it was given when it joined. */
   device(key: string): { id: string; name: string; person: string; deny: string[] } | undefined { const h = sha(key), d = saved.paired?.[h]; return d ? { id: h.slice(0, 16), name: d.name, person: d.person ?? "", deny: d.deny ?? [] } : undefined; },
