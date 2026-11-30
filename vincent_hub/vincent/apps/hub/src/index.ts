@@ -84,7 +84,7 @@ import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { scaleLine, dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -655,7 +655,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       keepRecipe: async (id) => { const r = await recipes.keep(id, me.person || me.name); say(`Kept the recipe "${r.title}" by asking the host`, "lists"); changed(); return r; },
       setFood: (f) => { const out = recipes.setProfile(f); changed(); return out; },
       recipe: (id) => recipes.get(id),
-      shopRecipe: async (id, serves) => { const got = recipes.get(id)!; const f = recipes.profile(); const x = await shopFor(got.r.ingredients.map((l) => scaleLine(l, (serves ?? f.people ?? got.r.serves) / (got.r.serves || 1), f.units))); say(`Put the ingredients for "${got.r.title}" on the shopping list by asking the host`, "lists"); changed(); return x; },
+      shopRecipe: async (id, serves) => { const got = recipes.get(id)!; const f = recipes.profile(); const x = await shopFor(got.r.ingredients.map((l) => usWords(scaleLine(l, (serves ?? f.people ?? got.r.serves) / (got.r.serves || 1), f.units), f.units === "us"))); say(`Put the ingredients for "${got.r.title}" on the shopping list by asking the host`, "lists"); changed(); return x; },
       forgetRecipe: (id) => { const t = recipes.remove(id); if (t) { say(`Removed the recipe "${t}" by asking the host`, "lists"); changed(); } return t; },
       input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
       say,

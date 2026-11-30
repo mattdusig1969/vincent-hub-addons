@@ -235,8 +235,30 @@ export function scaleLine(line: string, factor: number, units: "us" | "metric" =
 
 /** Oven temperatures in a step, given in the household's own scale too. */
 export function stepInUnits(step: string, units: "us" | "metric"): string {
-  if (units === "metric") return step.replace(/(\d{3})\s*°?\s*(?:degrees\s*)?F(?:ahrenheit)?\b(?!\s*\/)/g, (all, f) => `${Math.round(((Number(f) - 32) * 5) / 9 / 5) * 5}°C`);
-  return step.replace(/(\d{2,3})\s*°\s*C(?:elsius)?\b(?!\s*\/)/g, (all, c) => `${Math.round(((Number(c) * 9) / 5 + 32) / 25) * 25}°F`);
+  // "180°C", "180 C", "180C", "180 degrees C", "180C fan": an oven (or air fryer) temperature. Only 2-3 digit numbers in an
+  // oven's range, so "4 C" (cups) is never read as one.
+  if (units === "metric") return usWords(step, false).replace(/\b(\d{3})\s*(?:°|º|degrees?\s*)?\s*F(?:ahrenheit)?\b/g, (all, f) => (Number(f) >= 200 && Number(f) <= 550 ? `${Math.round(((Number(f) - 32) * 5) / 9 / 5) * 5}°C` : all));
+  return usWords(step, true).replace(/\b(\d{2,3})\s*(?:°|º|degrees?\s*)?\s*C(?:elsius)?\b/g, (all, c) => (Number(c) >= 90 && Number(c) <= 290 ? `${Math.round(((Number(c) * 9) / 5 + 32) / 25) * 25}°F` : all));
+}
+
+/** British cooking words, in the American a US home uses ("mangetout" is snow peas there). */
+const US_WORDS: [RegExp, string][] = [
+  [/\bmangetout\b/gi, "snow peas"], [/\bcoriander leaves\b/gi, "cilantro"], [/(?<!ground )\bcoriander\b(?!\s*(seeds?|powder))/gi, "cilantro"],
+  [/\bcourgettes?\b/gi, "zucchini"], [/\baubergines?\b/gi, "eggplant"], [/\bspring onions?\b/gi, "green onions"], [/\brocket\b/gi, "arugula"],
+  [/\bdouble cream\b/gi, "heavy cream"], [/\bsingle cream\b/gi, "light cream"], [/\bcaster sugar\b/gi, "superfine sugar"], [/\bicing sugar\b/gi, "powdered sugar"],
+  [/\bplain flour\b/gi, "all-purpose flour"], [/\bself-raising flour\b/gi, "self-rising flour"], [/\bstrong white bread flour\b/gi, "bread flour"], [/\bbicarbonate of soda\b/gi, "baking soda"], [/\bcornflour\b/gi, "cornstarch"],
+  [/\bking prawns\b/gi, "jumbo shrimp"], [/\bprawns?\b/gi, "shrimp"], [/\bminced (beef|pork|lamb|chicken|turkey)\b/gi, "ground $1"], [/\b(beef|pork|lamb|chicken|turkey) mince\b/gi, "ground $1"],
+  [/\btomato pur[eé]e\b/gi, "tomato paste"], [/\bbeetroots?\b/gi, "beets"], [/\bswede\b/gi, "rutabaga"], [/\bbroad beans\b/gi, "fava beans"],
+  [/\bstock cubes?\b/gi, "bouillon cubes"], [/\bkitchen paper\b/gi, "paper towels"], [/\bcling ?film\b/gi, "plastic wrap"], [/\bbaking paper\b/gi, "parchment paper"], [/\btin foil\b/gi, "aluminum foil"],
+  [/\b(a|the|large|small|roasting|baking) tin\b/gi, "$1 pan"], [/\bchilli\b/gi, "chili"], [/\bchillies\b/gi, "chilies"], [/\byoghurt\b/gi, "yogurt"], [/\bstreaky bacon\b/gi, "bacon"], [/\bgammon\b/gi, "ham"],
+];
+/** A line in American kitchen words (when `us`), and with fractions a page lost put back ("41/2oz" was "4½oz"). */
+export function usWords(text: string, us: boolean): string {
+  let t = text.replace(/(\d)(1\/2|1\/4|3\/4)(?=\s*(oz|in|lb|cups?|tsp|tbsp|g\b))/g, (all, d, f) => `${d}${f === "1/2" ? "½" : f === "1/4" ? "¼" : "¾"}`);
+  if (!us) return t;
+  for (const [re, to] of US_WORDS) t = t.replace(re, (m, ...g) => { const out = to.replace(/\$(\d)/g, (x, n) => g[Number(n) - 1] ?? ""); return m[0] === m[0].toUpperCase() && m[0] !== m[0].toLowerCase() ? out[0].toUpperCase() + out.slice(1) : out; });
+  // "Plain flour (all-purpose flour)" becomes "all-purpose flour (all-purpose flour)": once is enough.
+  return t.replace(/\b([a-z][a-z-]*(?: [a-z-]+){0,3}) \(\1\)/gi, "$1");
 }
 
 // ── Shopping ──
