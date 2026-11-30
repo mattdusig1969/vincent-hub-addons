@@ -128,7 +128,7 @@ const AMAZON_PICKS: { label: string; picks: string[] }[] = [
   { label: "Today", picks: ["Today's hits", "Pop hits", "Country hits", "Hip-hop hits", "Rock hits", "Latin hits"] },
   { label: "Decades", picks: ["60s hits", "70s hits", "80s hits", "90s hits", "2000s hits", "Classic rock"] },
   { label: "Moods", picks: ["Dinner party music", "Relaxing music", "Jazz for a quiet evening", "Classical for focus", "Feel-good music", "Workout music"] },
-  { label: "For the house", picks: ["Music for cooking", "Sunday morning music", "Kids' music", "Acoustic favourites", "Soul classics", "Yacht rock"] },
+  { label: "For the house", picks: ["Music for cooking", "Sunday morning music", "Kids' music", "Acoustic favorites", "Soul classics", "Yacht rock"] },
 ];
 /** What to ask an Echo's Spotify for, from something chosen in the Spotify catalogue. */
 function spotifyAsk(id: string, title: string, subtitle = ""): string {
@@ -304,11 +304,11 @@ export class Media {
     // What this person starred is what they mean, when one of their stars has that name.
     if (!want) {
       const mine = best((opts.stars ?? []).filter((it) => (echo ? ["sxm", "spotify", "radio", "amazon"] : ["favourite", "playlist", "sxm", "spotify", "radio"]).includes(it.kind)));
-      if (mine && mine.s >= 2) { try { return await start(mine.it, "your favourites"); } catch { /* no longer playable here: look further */ } }
+      if (mine && mine.s >= 2) { try { return await start(mine.it, "your favorites"); } catch { /* no longer playable here: look further */ } }
     }
 
     const src = await this.sources(controlId).catch(() => null);
-    const NAMES: Record<string, string> = { favourites: "the household's favourites", siriusxm: "SiriusXM", radio: "internet radio" };
+    const NAMES: Record<string, string> = { favourites: "the household's favorites", siriusxm: "SiriusXM", radio: "internet radio" };
     const strong = new Map<string, MediaItem>();
     const saved = src ? best([...src.favourites.flatMap((g) => g.items), ...src.playlists]) : undefined;
     if (saved && saved.s >= 2) strong.set("favourites", saved.it);
@@ -348,7 +348,7 @@ export class Media {
       const pick = playable.find((x) => score(x.it.title, x.it.subtitle) >= 2) ?? playable[0];
       if (pick) return start(pick.it, "Spotify");
     }
-    if (saved) return start(saved.it, "the household's favourites");
+    if (saved) return start(saved.it, "the household's favorites");
     if (stations[0]) return start(stations[0], "internet radio");
     if (src?.radio) { const more = await radio("", words[0]).catch(() => []); if (more[0]) return start(more[0], "internet radio"); }
     return null;
@@ -397,7 +397,7 @@ export class Media {
         const host = (leader && (await this.devices.hostOf(leader))) || p.host;
         if (!host) throw new Error("Vincent cannot reach that speaker directly.");
         const t = await serviceTemplate(host, SIRIUSXM, /^channel-linear/);
-        if (!t) throw new Error("Save one SiriusXM station as a favourite in the Sonos app first. Vincent uses it to reach your SiriusXM.");
+        if (!t) throw new Error("Save one SiriusXM station as a favorite in the Sonos app first. Vincent uses it to reach your SiriusXM.");
         await playServiceStream(host, t, `channel-linear:${id}`, this.lineup.has(id)?.name ?? item.title ?? "SiriusXM");
         break;
       }

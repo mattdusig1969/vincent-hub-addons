@@ -688,7 +688,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   // Colours mixed on the wheel and kept: everyday use, so no PIN.
   if (m === "POST" && path === "/api/colors") {
     const b = await body(req);
-    if (Number.isInteger(b.keep) && b.keep >= 0 && b.keep <= 0xffffff) { store.keepColor(b.keep); say("Kept a new colour for the lights"); }
+    if (Number.isInteger(b.keep) && b.keep >= 0 && b.keep <= 0xffffff) { store.keepColor(b.keep); say("Kept a new color for the lights"); }
     if (Number.isInteger(b.drop)) store.dropColor(b.drop);
     changed();
     return json(res, 200, { ok: true });
@@ -1118,7 +1118,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const b = await body(req);
     // Only what actually changes is written down.
     if (typeof b.name === "string" && b.name.trim() && b.name.trim().slice(0, 40) !== store.homeName) say(`Named the home "${b.name.trim().slice(0, 40)}"`);
-    if (typeof b.theme === "string" && isTheme(b.theme) && b.theme !== store.theme) say(`Changed the colours to ${THEMES.find((t) => t.id === b.theme)?.name ?? "the home's own"}`);
+    if (typeof b.theme === "string" && isTheme(b.theme) && b.theme !== store.theme) say(`Changed the colors to ${THEMES.find((t) => t.id === b.theme)?.name ?? "the home's own"}`);
     if (typeof b.style === "string" && (STYLES.some((t) => t.id === b.style) || b.style === HOME_STYLE.id) && b.style !== store.style) say(`Changed the style to ${STYLES.find((t) => t.id === b.style)?.name ?? "My Home"}`);
     if (typeof b.character === "string" && CHARACTERS.some((c) => c.id === b.character) && b.character !== store.character) say(`Made ${CHARACTERS.find((c) => c.id === b.character)!.name} the host`);
     if (["off", "daily", "hourly"].includes(b.rotate) && b.rotate !== store.rotate) say(b.rotate === "off" ? "Chose one host for always" : `Chose a new host each ${b.rotate === "daily" ? "day" : "hour"}`);
@@ -1142,7 +1142,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (["off", "daily", "hourly"].includes(b.rotate)) store.setRotate(b.rotate);
     // The home's host chosen here is the one this device shows too: a host it had swiped to for itself gives way.
     if (typeof b.character === "string" || typeof b.rotate === "string") { const { character: _c, rotate: _r, ...rest } = store.lookOf(key); if (_c || _r) store.setLook(key, rest); }
-    if (Number.isInteger(b.colorKeep) && b.colorKeep >= 0 && b.colorKeep <= 0xffffff) { store.keepColor(b.colorKeep); say("Kept a new colour for the lights"); }
+    if (Number.isInteger(b.colorKeep) && b.colorKeep >= 0 && b.colorKeep <= 0xffffff) { store.keepColor(b.colorKeep); say("Kept a new color for the lights"); }
     if (Number.isInteger(b.colorDrop)) store.dropColor(b.colorDrop);
     if (b.voicesReset === true && Object.keys(store.voices).length) { store.clearVoices(); say("Set every character's voice back to its own"); }
     if (b.voice && typeof b.voice === "object") {

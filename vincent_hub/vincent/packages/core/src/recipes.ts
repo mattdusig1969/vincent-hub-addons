@@ -123,7 +123,7 @@ const UNITS: { re: RegExp; u: Unit }[] = [
   { re: /^(grams?|grammes?|g)(?![a-z])/i, u: { id: "g", one: "g", many: "g", kind: "metric" } },
   { re: /^(kilograms?|kilos?|kg)(?![a-z])/i, u: { id: "kg", one: "kg", many: "kg", kind: "metric" } },
   { re: /^(millilit(?:er|re)s?|ml)(?![a-z])/i, u: { id: "ml", one: "ml", many: "ml", kind: "metric" } },
-  { re: /^(lit(?:er|re)s?|l)(?![a-z])/i, u: { id: "l", one: "litre", many: "litres", kind: "metric" } },
+  { re: /^(lit(?:er|re)s?|l)(?![a-z])/i, u: { id: "l", one: "liter", many: "liters", kind: "metric" } },
   { re: /^(cloves?|cans?|tins?|slices?|sticks?|pinch(?:es)?|dash(?:es)?|bunch(?:es)?|sprigs?|heads?|stalks?|packages?|packets?|jars?|bags?|handfuls?|pieces?|fillets?|breasts?|thighs?|eggs?|leaves|leaf|sheets?|strips?|knobs?|bottles?|boxes?|envelopes?|links?|ears?|bulbs?|loaf|loaves|rashers?|wedges?)(?![a-z])/i, u: { id: "count", one: "", many: "", kind: "count" } },
 ];
 
@@ -250,7 +250,7 @@ const US_WORDS: [RegExp, string][] = [
   [/\bking prawns\b/gi, "jumbo shrimp"], [/\bprawns?\b/gi, "shrimp"], [/\bminced (beef|pork|lamb|chicken|turkey)\b/gi, "ground $1"], [/\b(beef|pork|lamb|chicken|turkey) mince\b/gi, "ground $1"],
   [/\btomato pur[eé]e\b/gi, "tomato paste"], [/\bbeetroots?\b/gi, "beets"], [/\bswede\b/gi, "rutabaga"], [/\bbroad beans\b/gi, "fava beans"],
   [/\bstock cubes?\b/gi, "bouillon cubes"], [/\bkitchen paper\b/gi, "paper towels"], [/\bcling ?film\b/gi, "plastic wrap"], [/\bbaking paper\b/gi, "parchment paper"], [/\btin foil\b/gi, "aluminum foil"],
-  [/\b(a|the|large|small|roasting|baking) tin\b/gi, "$1 pan"], [/\bchilli\b/gi, "chili"], [/\bchillies\b/gi, "chilies"], [/\byoghurt\b/gi, "yogurt"], [/\bstreaky bacon\b/gi, "bacon"], [/\bgammon\b/gi, "ham"],
+  [/\b(a|the|large|small|roasting|baking) tin\b/gi, "$1 pan"], [/\bchilli\b/gi, "chili"], [/\bflavour(ed|ful|ing|s)?\b/gi, "flavor$1"], [/\bcolour(ed|ful|ing|s)?\b/gi, "color$1"], [/\bfavourite(s)?\b/gi, "favorite$1"], [/\bsavoury\b/gi, "savory"], [/\bcentre(s|d)?\b/gi, "center$1"], [/\blitres?\b/gi, "liter"], [/\bgrey\b/gi, "gray"], [/\baluminium\b/gi, "aluminum"], [/\bcarameli[sz]ed?\b/gi, "caramelized"], [/\bcosy\b/gi, "cozy"], [/\bmoulds?\b/gi, "mold"], [/\bcheques?\b/gi, "check"], [/\bchillies\b/gi, "chilies"], [/\byoghurt\b/gi, "yogurt"], [/\bstreaky bacon\b/gi, "bacon"], [/\bgammon\b/gi, "ham"],
 ];
 /** A line in American kitchen words (when `us`), and with fractions a page lost put back ("41/2oz" was "4½oz"). */
 export function usWords(text: string, us: boolean): string {
