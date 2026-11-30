@@ -240,6 +240,13 @@ Reply with only the full address of each page, one per line, nothing else.`;
     this.saved.unshift(r); this.write();
     return r;
   }
+  /** A recipe kept, or one found lately and not kept (yet). */
+  get(id: string): { r: Recipe; kept: boolean } | undefined {
+    const k = this.saved.find((x) => x.id === id);
+    if (k) return { r: k, kept: true };
+    const f = this.found.get(id)?.r;
+    return f ? { r: f, kept: false } : undefined;
+  }
   remove(id: string): string | undefined {
     const r = this.saved.find((x) => x.id === id);
     if (!r) return undefined;

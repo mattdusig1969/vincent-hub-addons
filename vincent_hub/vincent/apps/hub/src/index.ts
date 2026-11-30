@@ -84,7 +84,7 @@ import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { scaleLine, dayKey, whenDue, whenWords, whenAllows, triggerState, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -112,6 +112,15 @@ new HouseLine(intercom, () => store.rooms()); // one home only; off unless given
 const place = new Place(ha);
 const lists = new Lists(ha);
 const recipes = new Recipes();
+/** Lines onto the home's shopping list (made if there is none), combined with what is there already. */
+async function shopFor(lines: string[]): Promise<{ added: number; combined: number; skipped: number; list: string }> {
+  const entity = await lists.entityNamed("Shopping", true);
+  if (!entity) throw new RecipeRefusal("The hub could not find or make a shopping list.");
+  const plan = shoppingPlan((await lists.raw(entity)).filter((x) => !x.done), lines);
+  for (const x of plan.rename) await lists.rename(entity, x.uid, x.text);
+  for (const t of plan.add) await lists.change(lists.idOf(entity), { op: "add", text: t });
+  return { added: plan.add.length, combined: plan.rename.length, skipped: lines.length - plan.add.length - plan.rename.length, list: lists.idOf(entity) };
+}
 // "Now playing" on each iPhone's Lock Screen.
 const nowPlaying = new NowPlaying(async () => ({ devices: await devices.all(), rooms: store.rooms(), phones: store.phones().map((p) => p.id) }));
 const apple = new Apple(lists);
@@ -634,7 +643,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act")) {
     const b = await body(req);
     const deps: TalkDeps = {
-      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "", food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title })) }),
+      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "", food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
       control: (r) => devices.control(r),
       runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
       music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
@@ -645,6 +654,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       findRecipes: (request, serves, anyway) => recipes.find(request, { serves, device: me.id, anyway }),
       keepRecipe: async (id) => { const r = await recipes.keep(id, me.person || me.name); say(`Kept the recipe "${r.title}" by asking the host`, "lists"); changed(); return r; },
       setFood: (f) => { const out = recipes.setProfile(f); changed(); return out; },
+      recipe: (id) => recipes.get(id),
+      shopRecipe: async (id, serves) => { const got = recipes.get(id)!; const f = recipes.profile(); const x = await shopFor(got.r.ingredients.map((l) => scaleLine(l, (serves ?? f.people ?? got.r.serves) / (got.r.serves || 1), f.units))); say(`Put the ingredients for "${got.r.title}" on the shopping list by asking the host`, "lists"); changed(); return x; },
+      forgetRecipe: (id) => { const t = recipes.remove(id); if (t) { say(`Removed the recipe "${t}" by asking the host`, "lists"); changed(); } return t; },
       input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
       say,
     };
@@ -811,6 +823,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/apple/sync") { const r = await apple.sync(me.id, me.person || me.name, JSON.parse((await raw(req, 2_000_000)).toString("utf8") || "{}").lists); if (r.changed) { devices.invalidate(); changed(); } return json(res, 200, { ops: r.ops }); }
   if (m === "POST" && path === "/api/apple/made") { apple.made(me.id, (await body(req)).made ?? {}); return json(res, 200, { ok: true }); }
   // Recipes: kept from the chat, read and changed by everyone in the home. See recipes.ts.
+  const rget = /^\/api\/recipes\/([a-f0-9]{12})$/.exec(path);
+  if (rget && m === "GET") { const got = recipes.get(rget[1]); return got ? json(res, 200, { recipe: got.r, kept: got.kept }) : json(res, 404, { error: "That recipe is no longer to hand. Ask for it again." }); }
   if (m === "GET" && path === "/api/recipes") return json(res, 200, { recipes: recipes.all(), food: recipes.profile() });
   // Searching by typing, on the Recipes page: the same search the hosts use.
   if (m === "POST" && path === "/api/recipes/find") {
@@ -839,15 +853,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       if (rc[2] === "shop") {
         const b = await body(req), wanted = (Array.isArray(b.lines) ? b.lines : []).map((x: unknown) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 80);
         if (!wanted.length) return json(res, 400, { error: "Nothing was chosen." });
-        const entity = await lists.entityNamed("Shopping", true);
-        if (!entity) return json(res, 503, { error: "The hub could not find or make a shopping list." });
-        const plan = shoppingPlan((await lists.raw(entity)).filter((x) => !x.done), wanted);
-        for (const x of plan.rename) await lists.rename(entity, x.uid, x.text);
-        for (const t of plan.add) await lists.change(lists.idOf(entity), { op: "add", text: t });
-        const title = recipes.all().find((x) => x.id === rc[1])?.title;
-        say(`Put ${plan.add.length + plan.rename.length} things for ${title ? `"${title}"` : "a recipe"} on the shopping list`, "lists");
+        const x = await shopFor(wanted);
+        const title = recipes.get(rc[1])?.r.title;
+        say(`Put ${x.added + x.combined} things for ${title ? `"${title}"` : "a recipe"} on the shopping list`, "lists");
         changed();
-        return json(res, 200, { ok: true, added: plan.add.length, combined: plan.rename.length, skipped: wanted.length - plan.add.length - plan.rename.length, list: lists.idOf(entity) });
+        return json(res, 200, { ok: true, ...x });
       }
     } catch (e) {
       if (e instanceof RecipeRefusal) return json(res, 409, { error: e.message });

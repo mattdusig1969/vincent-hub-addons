@@ -15,7 +15,7 @@ import { google, CloudLimit } from "./cloud.ts";
 import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords } from "../../../packages/core/src/index.ts";
 
 export interface TalkTurn { role: "you" | "host"; text: string; /** Recipes shown under this answer, so "keep the first one" can be done. */ recipes?: { id: string; title: string }[] }
-export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string; /** What the household eats, and the names of the recipes it keeps. */ food?: FoodProfile; kept?: { id: string; title: string }[] }
+export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string; /** What the household eats, and the names of the recipes it keeps. */ food?: FoodProfile; kept?: { id: string; title: string; minutes?: number; site?: string }[] }
 export interface TalkAsker { /** Which phone or tablet, for counting use. */ id?: string; name: string; person: string; deny: string[]; /** The room this phone or tablet lives in, when it has said so. */ room?: string }
 export interface TalkDeps {
   house: () => Promise<TalkHouse>;
@@ -32,6 +32,11 @@ export interface TalkDeps {
   /** Real recipes from the web for a request (see recipes.ts), kept for good, and what the household eats. */
   findRecipes: (request: string, serves?: number, anyway?: boolean) => Promise<{ cards: RecipeCard[]; recipes: Recipe[]; aside: { title: string; contains: string[] }[] }>;
   keepRecipe: (id: string) => Promise<Recipe>;
+  /** One recipe, kept or just found, in full. */
+  recipe: (id: string) => { r: Recipe; kept: boolean } | undefined;
+  /** A recipe's ingredients, for `serves` people, onto the shopping list (combined with what is there). */
+  shopRecipe: (id: string, serves?: number) => Promise<{ added: number; combined: number; skipped: number }>;
+  forgetRecipe: (id: string) => string | undefined;
   setFood: (f: Partial<FoodProfile>) => FoodProfile;
   /** Switches a TV or TV box to one of the apps or inputs it lists. */
   input: (controlId: string, source: string) => Promise<void>;
@@ -91,7 +96,7 @@ What you may do:
 - Timers: set_timer starts one ("set a timer for ten minutes", "a pasta timer for 8 minutes"); it counts down on the screen and rings on the person's device. stop_timer stops or cancels one, ringing or not. Running timers are in THE HOUSE NOW; to say how long is left, look there.
 - Reminders and alarms: remind_me sets one for a day and time ("remind me to call the vet at 4", "wake me at 7 tomorrow", "every Monday at 9"). Work the date and time out from "Now" in THE HOUSE NOW. If no time of day was given, ask for one.
 - Lists: add_to_list puts something on one of the home's lists ("add milk to the shopping list"). Several things in one request: call it once for each.
-- Recipes: when someone wants recipe ideas or asks what to cook or bake, use find_recipes. Never write out a recipe of your own, and never name a recipe or a source that did not come from find_recipes. If THE HOUSEHOLD'S FOOD says they have never been asked, first ask, in one short question, how many people they usually cook for and whether anyone has allergies or foods they avoid; save the answer with remember_food (also when the answer is "none"), then search. Recipes that contain one of the household's allergies are held back: find_recipes says which (setAside). When someone wants one of those, tell them what it contains and ask whether they would like to see it anyway; never refuse it outright, and never lecture. Whenever they mention allergies, foods they avoid, how many they cook for, or US or metric measures, save it with remember_food. If what they want is vague, search anyway with sensible words rather than asking. The recipes found appear in the chat as cards with a photo and an "Add to Recipes" button: in your reply name each one in a few words (its name and how long it takes), never read out ingredients or steps unless asked, and ask whether they would like any of them kept. When they choose one, call save_recipe with its id. "Something else" means call find_recipes again. Kept recipes are under the list icon, then Recipes, where the amounts change for any number of people and the ingredients go on the shopping list in one tap.
+- Recipes: when someone wants recipe ideas or asks what to cook or bake, use find_recipes. Never write out a recipe of your own, and never name a recipe or a source that did not come from find_recipes. If THE HOUSEHOLD'S FOOD says they have never been asked, first ask, in one short question, how many people they usually cook for and whether anyone has allergies or foods they avoid; save the answer with remember_food (also when the answer is "none"), then search. Recipes that contain one of the household's allergies are held back: find_recipes says which (setAside). When someone wants one of those, tell them what it contains and ask whether they would like to see it anyway; never refuse it outright, and never lecture. Whenever they mention allergies, foods they avoid, how many they cook for, or US or metric measures, save it with remember_food. If what they want is vague, search anyway with sensible words rather than asking. The recipes found appear in the chat as cards with a photo and an "Add to Recipes" button: in your reply name each one in a few words (its name and how long it takes), never read out ingredients or steps unless asked, and ask whether they would like any of them kept. When they choose one, call save_recipe with its id. "Something else" means call find_recipes again. To see one before keeping it ("show me the second one", "let me see it"), call show_in_app with place recipes and its id: it opens as a preview they can keep. For questions about a recipe (what is in it, what they need, is it spicy, how long, can it be made ahead), call recipe_details and answer briefly. "Put the ingredients on my list" means shop_recipe. To delete a kept recipe, confirm which one first, then remove_recipe. "For six people" with a recipe means show_in_app with serves, or shop_recipe with serves. Kept recipes are under the list icon, then Recipes, where the amounts change for any number of people and the ingredients go on the shopping list in one tap.
 - You can also simply answer what a household helper is asked all day: the time and date, the weather today and in the coming days (THE HOUSE NOW has the forecast), sums and unit conversions (cups to millilitres, Fahrenheit to Celsius), spelling, definitions, translations, quick facts, a joke, a story, how long to cook something.
 - You are connected to the internet through look_up. Use it whenever the answer is recent, local or you are not certain: news, sports scores and fixtures, opening hours, what is on, prices, the weather elsewhere or beyond the forecast you have, facts about people and places. Never say you cannot know such a thing: look it up, then answer in a sentence or two in your own manner.
 - When someone asks to see, open, show or go to a part of the app (their recipes, one recipe, the shopping list, lists, reminders, the lights, music, the thermostat, security, rooms, scenes, settings), call show_in_app: it opens on their screen as you finish speaking. Do it rather than telling them where to tap; say only a few words, like "Here they are."
@@ -142,7 +147,7 @@ function houseNow(h: TalkHouse): { text: string; handles: Map<string, { d: Devic
     `Scenes that can be run: ${h.scenes.map((s) => `"${s.name}"${s.room ? ` (${h.rooms.find((r) => r.id === s.room)?.name ?? "a room"})` : " (whole home)"}${s.says?.length ? ` [the household also asks for it by saying: ${s.says.map((x) => `"${x}"`).join(" or ")}]` : ""}`).join(", ") || "none"}. When someone says a scene's name or one of its phrases, or something that plainly means the same, run that scene with run_scene rather than switching devices one by one.`,
     `Timers: ${h.timers.map((t) => { const left = (Date.parse(t.ends) - Date.now()) / 1000; return `${t.name ? `"${t.name}"` : `the ${timerWords(t.seconds)} timer`}${left > 0 ? `, ${timerWords(left)} left` : ", finished and RINGING"}`; }).join("; ") || "none running"}.`,
     `Lists: ${h.lists.map((l) => `${l.name} (${l.open} to do)`).join(", ") || "none"}.`,
-    ...(h.food ? [`THE HOUSEHOLD'S FOOD: ${h.food.asked || h.food.people || h.food.allergies.length || h.food.avoid.length ? `cooks for ${h.food.people ?? "an unknown number"}; allergies: ${h.food.allergies.join(", ") || "none"}; prefers not to eat: ${h.food.avoid.join(", ") || "nothing said"}; ${h.food.units === "metric" ? "metric" : "US"} measures.` : "never asked yet."} Recipes kept: ${(h.kept ?? []).slice(0, 40).map((t) => `"${t.title}"`).join(", ") || "none yet"}.`] : []),
+    ...(h.food ? [`THE HOUSEHOLD'S FOOD: ${h.food.asked || h.food.people || h.food.allergies.length || h.food.avoid.length ? `cooks for ${h.food.people ?? "an unknown number"}; allergies: ${h.food.allergies.join(", ") || "none"}; prefers not to eat: ${h.food.avoid.join(", ") || "nothing said"}; ${h.food.units === "metric" ? "metric" : "US"} measures.` : "never asked yet."} Recipes kept: ${(h.kept ?? []).slice(0, 40).map((t) => `"${t.title}" (id ${t.id}${t.minutes ? `, ${t.minutes} min` : ""}${t.site ? `, ${t.site}` : ""})`).join("; ") || "none yet"}.`] : []),
   ].join("\n");
   return { text, handles };
 }
@@ -213,7 +218,15 @@ const TOOLS = [{ functionDeclarations: [
     parameters: { type: "OBJECT", properties: {
       place: { type: "STRING", enum: ["home", "lighting", "media", "climate", "security", "rooms", "scenes", "lists", "shopping", "reminders", "recipes", "settings"] },
       recipe: { type: "STRING", description: "With place recipes: the name of one kept recipe to open, when they asked for one." },
+      id: { type: "STRING", description: "With place recipes: the id of one recipe to open in full, kept or just found (a recipe just found opens as a preview they can keep)." },
+      serves: { type: "NUMBER", description: "With a recipe: how many people to show the amounts for, when they said." },
     }, required: ["place"] } },
+  { name: "recipe_details", description: "Read one recipe in full (kept or just found): its ingredients, steps, times and what it serves. Use it to answer questions about a recipe: what is in it, what is needed, how long, whether it suits someone, how to make it.",
+    parameters: { type: "OBJECT", properties: { id: { type: "STRING" } }, required: ["id"] } },
+  { name: "shop_recipe", description: "Put a recipe's ingredients on the shopping list, scaled for a number of people, combined with what is already there.",
+    parameters: { type: "OBJECT", properties: { id: { type: "STRING" }, serves: { type: "NUMBER", description: "How many people, when they said; otherwise the household's usual number." } }, required: ["id"] } },
+  { name: "remove_recipe", description: "Delete one of the household's kept recipes. Only after the person has confirmed which one.",
+    parameters: { type: "OBJECT", properties: { id: { type: "STRING" } }, required: ["id"] } },
   { name: "add_to_list", description: "Add one thing to one of the home's lists.",
     parameters: { type: "OBJECT", properties: { list: { type: "STRING", description: "The list's name, as in THE HOUSE NOW." }, item: { type: "STRING" } }, required: ["list", "item"] } },
 ] }];
@@ -353,6 +366,14 @@ export class Talk {
     if (name === "show_in_app") {
       const place = String(args.place ?? "");
       if (!["home", "lighting", "media", "climate", "security", "rooms", "scenes", "lists", "shopping", "reminders", "recipes", "settings"].includes(place)) return { ok: false, error: "There is no such place in the app." };
+      // One recipe by id: kept, or just found (it opens as a preview with Add to Recipes).
+      const byId = String(args.id ?? "").replace(/[^a-f0-9]/g, "").slice(0, 12);
+      if (place === "recipes" && byId) {
+        const got = this.deps.recipe(byId);
+        if (!got) return { ok: false, error: "That recipe is no longer to hand. Offer to look for it again." };
+        const serves = Number(args.serves) >= 1 && Number(args.serves) <= 40 ? Math.round(Number(args.serves)) : undefined;
+        return { ok: true, open: { place, id: byId, ...(serves ? { serves } : {}) }, note: got.kept ? "It opens on their screen as you finish. Say a few words." : "It opens on their screen as a preview, with an Add to Recipes button, as you finish. Say a few words; you may add that they can keep it from there or by asking you." } as any;
+      }
       const wanted = String(args.recipe ?? "").trim().toLowerCase();
       const one = wanted ? (house.kept ?? []).find((r) => r.title.toLowerCase() === wanted) ?? (house.kept ?? []).find((r) => r.title.toLowerCase().includes(wanted) || wanted.includes(r.title.toLowerCase())) : undefined;
       if (wanted && !one) return { ok: true, open: { place: "recipes" }, note: "No kept recipe has that name, so their recipes open instead. Say so in a few words." } as any;
@@ -376,6 +397,25 @@ export class Talk {
         return { ok: true, did: `Added "${r.title}" to Recipes`, kept: r.id, note: `Say it is kept, then offer in a few words to open it now (if they say yes, call show_in_app with place recipes and recipe "${r.title}"). The first time in this conversation, also mention lightly that they can ask you to show them any part of the app, such as their recipes or the shopping list.` } as any;
       }
       catch (e) { return { ok: false, error: (e as Error).message }; }
+    }
+    if (name === "recipe_details") {
+      const got = this.deps.recipe(String(args.id ?? "").replace(/[^a-f0-9]/g, "").slice(0, 12));
+      if (!got) return { ok: false, error: "That recipe is no longer to hand. Offer to look for it again." };
+      const r = got.r;
+      return { ok: true, recipe: { name: r.title, from: r.site, kept: got.kept, serves: r.serves, minutes: r.minutes, prep: r.prep, cook: r.cook, ingredients: r.ingredients.slice(0, 60), steps: r.steps.slice(0, 30).map((x) => x.slice(0, 400)) }, note: "Answer only what was asked, briefly. Do not read the whole recipe out unless they ask; offer to show it on the screen instead (show_in_app with its id)." } as any;
+    }
+    if (name === "shop_recipe") {
+      const id = String(args.id ?? "").replace(/[^a-f0-9]/g, "").slice(0, 12), got = this.deps.recipe(id);
+      if (!got) return { ok: false, error: "That recipe is no longer to hand. Offer to look for it again." };
+      try {
+        const serves = Number(args.serves) >= 1 ? Math.round(Number(args.serves)) : undefined;
+        const x = await this.deps.shopRecipe(id, serves);
+        return { ok: true, did: `Put ${x.added + x.combined} things for "${got.r.title}" on the shopping list`, note: `${x.skipped ? `${x.skipped} were already on the list. ` : ""}Staples like salt and oil are included; mention they can untick what they have, and offer to open the shopping list.` } as any;
+      } catch (e) { return { ok: false, error: (e as Error).message }; }
+    }
+    if (name === "remove_recipe") {
+      const t = this.deps.forgetRecipe(String(args.id ?? "").replace(/[^a-f0-9]/g, "").slice(0, 12));
+      return t ? { ok: true, did: `Removed the recipe "${t}"` } : { ok: false, error: "No kept recipe has that id." };
     }
     if (name === "remember_food") {
       const f = this.deps.setFood({ ...(args.people !== undefined ? { people: args.people } : {}), ...(args.allergies !== undefined ? { allergies: args.allergies } : {}), ...(args.avoid !== undefined ? { avoid: args.avoid } : {}), ...(args.units ? { units: args.units } : {}) });
