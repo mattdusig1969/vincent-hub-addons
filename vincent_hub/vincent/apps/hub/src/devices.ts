@@ -568,7 +568,8 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
         ...(stepsOnly(a) ? { volumeSteps: true } : { volume: (() => {
           if (typeof a.volume_level === "number") { const v = Math.round(a.volume_level * 100); if (s) lastVolume.set(s.entity_id, v); return v; }
           // Still settable (HA's volume-set feature) while it is not saying its level: keep the slider, at the level last heard.
-          return s && lastVolume.has(s.entity_id) ? lastVolume.get(s.entity_id) : (Number(a.supported_features ?? 0) & 4) === 4 ? 0 : undefined;
+          // Never guessed: a box that has never said its level (an Apple TV) shows the TV it plays through instead.
+          return s ? lastVolume.get(s.entity_id) : undefined;
         })() }),
         art: a.entity_picture ? `/api/art/${id}?v=${hash(String(a.entity_picture))}` : undefined,
         source: typeof a.source === "string" ? a.source : undefined, inputs, library: sonos ? "sonos" : "none",
