@@ -104,7 +104,7 @@ export type Control =
       /** What it is doing this minute: heating · cooling · fan · idle. */
       doing?: string;
     })
-  | (ControlBase & { kind: "lock"; locked: boolean })
+  | (ControlBase & { kind: "lock"; locked: boolean; /** The lock says it is stuck part way (a bolt that met the frame). */ jammed?: boolean })
   | (ControlBase & { kind: "cover"; open: boolean; /** A way into the house (a garage door, a door, a gate), as against a shade or a blind. */ door?: boolean })
   | (ControlBase & {
       kind: "camera";

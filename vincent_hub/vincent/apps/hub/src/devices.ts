@@ -424,9 +424,19 @@ export class Devices {
         break;
       }
       case "lock": case "unlock": {
-        await call(req.action);
-        // Many locks answer through their maker's service and are only read every half minute: and the lock itself can take up to a minute to act. Asked again every ten seconds or so for a while, the app sees it move soon after it does.
-        for (const ms of [3000, 8000, 16000, 25000, 35000, 45000, 55000, 70000, 85000, 100000]) setTimeout(() => { this.ha.service("homeassistant", "update_entity", entityId).catch(() => {}); }, ms);
+        // Written down, with how long each part took: when a lock is slow, this says whether the wait was ours, Home Assistant's or the lock's.
+        const asked = Date.now(), was = this.ha.states.get(entityId)?.state ?? "?";
+        try { await call(req.action); } catch (e) { console.log(`[lock] ${req.action} ${entityId}: Home Assistant refused after ${((Date.now() - asked) / 1000).toFixed(1)} s: ${(e as Error).message}`); throw e; }
+        console.log(`[lock] ${req.action} ${entityId} (was ${was}): Home Assistant took ${((Date.now() - asked) / 1000).toFixed(1)} s to pass it on`);
+        let told = false;
+        const look = (ms: number) => () => {
+          const now = this.ha.states.get(entityId)?.state ?? "?";
+          if (!told && now !== was) { told = true; console.log(`[lock] ${entityId} now ${now}, ${((Date.now() - asked) / 1000).toFixed(0)} s after asking`); }
+          if (!told && ms === 100000) console.log(`[lock] ${entityId} still ${now} ${((Date.now() - asked) / 1000).toFixed(0)} s after asking: the lock never said it moved`);
+          if (!told) this.ha.service("homeassistant", "update_entity", entityId).catch(() => {});
+        };
+        // Many locks answer through their maker's service and are only read every half minute: and the lock itself can take up to a minute to act. Asked again every few seconds for a while, the app sees it move soon after it does.
+        for (const ms of [2000, 4000, 7000, 11000, 16000, 25000, 35000, 45000, 55000, 70000, 85000, 100000]) setTimeout(look(ms), ms);
         break;
       }
       case "key": {
@@ -589,7 +599,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
         mode: MODE_OURS[s?.state ?? ""] ?? "off", modes: CLIMATE_MODES.map((m) => m.id).filter((m) => modes.includes(m)), ...(doing ? { doing } : {}),
       };
     }
-    case "lock": return { ...base, kind: "lock", locked: s?.state === "locked" };
+    case "lock": return { ...base, kind: "lock", locked: s?.state === "locked", ...(s?.state === "jammed" ? { jammed: true } : {}) };
     case "cover": return { ...base, kind: "cover", open: s?.state !== "closed", door: ["garage", "door", "gate"].includes(String(a.device_class ?? "")) };
     // Feature 2 = it can stream. A sleeping battery camera says "idle", never "unavailable".
     case "camera": return { ...base, kind: "camera", still: `/api/cameras/${id}/still`, live: (Number(a.supported_features ?? 0) & 2) === 2 };
