@@ -11,5 +11,22 @@
   "modern/julian": "afternoon",
   "modern/sora": "afternoon",
   "modern/ernest": "morning",
-  "contemporary/vincent": "morning"
+  "contemporary/vincent": "morning",
+  "contemporary/roxy": "morning",
+  "contemporary/otto": "morning",
+  "contemporary/julian": "morning",
+  "contemporary/sora": "morning",
+  "contemporary/ernest": "morning",
+  "classy/vincent": "afternoon",
+  "classy/roxy": "afternoon",
+  "classy/otto": "afternoon",
+  "classy/julian": "afternoon",
+  "classy/sora": "afternoon",
+  "classy/ernest": "afternoon",
+  "trailer/vincent": "afternoon",
+  "trailer/roxy": "afternoon",
+  "trailer/otto": "afternoon",
+  "trailer/julian": "afternoon",
+  "trailer/sora": "afternoon",
+  "trailer/ernest": "afternoon"
 }
