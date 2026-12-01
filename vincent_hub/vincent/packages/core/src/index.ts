@@ -73,7 +73,7 @@ export type Control =
     })
   | (ControlBase & { kind: "switch"; on: boolean })
   | (ControlBase & {
-      kind: "media"; state: "playing" | "paused" | "idle" | "off"; title?: string; artist?: string; album?: string; volume?: number;
+      kind: "media"; state: "playing" | "paused" | "idle" | "off"; /** The TV or box is switched on (Home Assistant says "on"), though nothing is "playing": a game console or an input showing. */ powered?: boolean; title?: string; artist?: string; album?: string; volume?: number;
       /** True when its sound can only be turned up or down a step at a time (a TV whose sound comes from a soundbar): there is no level to show or set. */
       volumeSteps?: boolean;
       /** Address of the cover art on the hub; changes when the art does. */
