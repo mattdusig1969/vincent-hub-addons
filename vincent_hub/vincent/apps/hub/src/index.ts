@@ -722,7 +722,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
         const c = CHARACTERS.find((x) => x.id === who) ?? CHARACTERS[0], v = mine.voices?.[c.id] ?? store.voices[c.id];
         return json(res, 200, { ok: true, ...(await talk.live(c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id), earlier, asker)) });
       }
-      if (path === "/api/talk/act") { const out = await talk.actFor(String(b.name ?? ""), b.args, asker); if (out.did) changed(); return json(res, 200, out); }
+      if (path === "/api/talk/act") { const out = await talk.actFor(String(b.name ?? ""), b.args, { ...asker, character: who }); if (out.did) changed(); return json(res, 200, out); }
     } catch (e) {
       if (e instanceof TalkRefusal) return json(res, e.code === "rule" ? 403 : 503, { code: e.code, error: e.message });
       throw e;

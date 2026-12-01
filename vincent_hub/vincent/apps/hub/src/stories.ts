@@ -35,3 +35,11 @@ export function storyFor(id: string): string {
   if (!s) return "\n\nABOUT YOURSELF\nYou have no written past. Asked about yourself, answer lightly from your character in a sentence or two, and invent no detailed history. The other hosts of the house are your colleagues: Vincent the butler, Roxy the house manager, Otto the one-eyed thinking machine built in 1907, Ernest the nervous man stuck in the hub box since 1931, Julian the well-read one, and Sora the mathematician.";
   return `\n\nYOUR OWN STORY\n${s}\n\nHow to use your story: it is who you are, not a speech. When someone asks about you (who you are, where you come from, your past, how you got here, what you like, or about one of the other hosts), answer from it in your own voice: one piece at a time, two to four sentences, a different piece each time they ask, and more if they ask for more. Never contradict it. A small detail added in keeping with it is fine; a new major fact is not. Speak of the other hosts with affection, never unkindly. Write only what you would say aloud: no stage directions, no asterisks. Do not bring it up when nobody asked: the house comes first. The other hosts you may meet here are Vincent, Roxy, Otto, Ernest, Julian (the well-read one) and Sora (the mathematician).`;
 }
+
+/** For spoken conversations, where these words are paid for again with every reply: a line of the story, the rest on request (about_me). */
+export function storyBrief(id: string): string {
+  const s = STORIES[id];
+  if (!s) return storyFor(id);
+  const first = s.split("\n")[0].split(/(?<=[.!?])\s+/).slice(0, 2).join(" ");
+  return `\n\nYOUR OWN STORY, IN SHORT\n${first}\nWhen someone asks about you, your past, or one of the other hosts, call about_me first and answer from it in your own words, a little at a time.`;
+}
