@@ -78,7 +78,7 @@ export class Place {
     const read = (type: "daily" | "hourly") => this.ha.call({ type: "call_service", domain: "weather", service: "get_forecasts", service_data: { type }, target: { entity_id: entity }, return_response: true })
       .then((r) => (r?.response?.[entity]?.forecast ?? []) as Row[]);
     // The day a moment falls on at the home, so the hours land under the right day.
-    const zone = store.place?.timeZone || this.ha.timeZone || undefined;
+    const zone = this.ha.timeZone || store.place?.timeZone || undefined;
     const dayOf = (iso: string) => { try { return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
     const num = (v: unknown, places = 0) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** places) / 10 ** places : undefined);
     Promise.all([read("daily"), read("hourly").catch(() => [] as Row[])])

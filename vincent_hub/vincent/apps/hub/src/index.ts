@@ -94,6 +94,12 @@ import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTE
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
 const ha = new HA();
+/** The home's time zone. Home Assistant's own setting comes first (setting the ZIP writes it there too); the zone the setting-up
+ *  phone sent is only a fallback, because a hub set up from a test browser or an old app saved GMT there and every time read 8 hours on. */
+const homeZone = (): string => {
+  const ok = (z?: string) => { if (!z || /^(utc|etc\/utc|gmt|etc\/gmt)$/i.test(z)) return ""; try { new Intl.DateTimeFormat("en-US", { timeZone: z }); return z; } catch { return ""; } };
+  return ok(ha.timeZone) || ok(store.place?.timeZone) || ha.timeZone || "";
+};
 const devices = new Devices(ha);
 const media = new Media(ha, devices);
 const cameras = new Cameras(ha, devices, dataDir);
@@ -284,7 +290,7 @@ setInterval(async () => {
   try {
     const waiting = (await scenesNow()).flatMap((s) => sceneWhens(s).map((w, i) => ({ s, w, key: `${s.id}#${i}` }))).filter((x) => x.w.at === "event" && x.w.event);
     if (!waiting.length) { triggerWas.clear(); triggerSince.clear(); heldDone.clear(); return; }
-    const all = await devices.all(), now = Date.now(), zone = store.place?.timeZone || ha.timeZone;
+    const all = await devices.all(), now = Date.now(), zone = homeZone();
     const state = new Map<string, string>();
     for (const d of all) for (const c of d.controls) if (waiting.some((x) => x.w.event!.id === c.id) && c.available !== false) state.set(c.id, triggerState(c));
     for (const [id, v] of state) if (triggerSince.get(id)?.v !== v) triggerSince.set(id, { v, at: now });
@@ -335,7 +341,7 @@ function sunTimes(): SunTimes | undefined {
 // Scenes on a schedule. Looked at twice a minute; each runs once on the home's day it falls due.
 setInterval(async () => {
   if (!ha.connected || !store.setUp) return;
-  const now = Date.now(), zone = store.place?.timeZone || ha.timeZone, today = dayKey(now, zone);
+  const now = Date.now(), zone = homeZone(), today = dayKey(now, zone);
   for (const s of await scenesNow()) sceneWhens(s).forEach((w, i) => {
     // Each time of day is its own: the first keeps the scene's own key, so schedules saved before stay as they were.
     const key = i ? `${s.id}#${i}` : s.id;
@@ -454,7 +460,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "GET" && path === "/api/backup/file") { if (!backup) return json(res, 404, { error: "not on a hub" }); return backup.send(new URL(req.url ?? "/", "http://hub").searchParams.get("pass") ?? "", res); }
 
   // Guests: joining with a stay's code needs no key; a guest's key opens only the guest page. See guests.ts.
-  const guestDeps: GuestDeps = { store: { passes: () => store.passes(), savePass: (p) => store.savePass(p), pairGuest: (p, n) => store.pairGuest(p, n), get guestInfo() { return store.guestInfo; }, get homeName() { return store.homeName || ha.homeName; }, get character() { return store.character; }, rooms: () => store.rooms() }, devices, zone: () => store.place?.timeZone || ha.timeZone, json, body: (r) => body(r), log: (who, what) => changes.add(who, what) };
+  const guestDeps: GuestDeps = { store: { passes: () => store.passes(), savePass: (p) => store.savePass(p), pairGuest: (p, n) => store.pairGuest(p, n), get guestInfo() { return store.guestInfo; }, get homeName() { return store.homeName || ha.homeName; }, get character() { return store.character; }, rooms: () => store.rooms() }, devices, zone: () => homeZone(), json, body: (r) => body(r), log: (who, what) => changes.add(who, what) };
   if (await guestPublic(req, res, path, guestDeps)) return;
 
   // Everything below is for paired devices only. (An event stream cannot send a header, so the key may ride in the address.)
@@ -613,7 +619,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       // A player showing no picture of its own (a radio station) wears the picture of what was started on it; a TV box
       // showing none (YouTube TV says nothing of the channel) wears the logo of the app it is in.
       devices: (await devices.all()).map((d) => { const pic = (c: (typeof d.controls)[number]) => (c.kind === "media" && !c.art && c.state !== "off" ? (c.state === "playing" ? media.artFor(c.id) : undefined) ?? (c.app ? appLogoNow(c.app) : undefined) : undefined); return d.controls.some(pic) ? { ...d, controls: d.controls.map((c) => { const art = pic(c); return art ? { ...c, art } : c; }) } : d; }), rooms: store.rooms(), theme: mine.theme ?? store.theme, palette: mine.palette ?? store.palette, style: mine.style ?? store.style, custom: mine.custom ?? store.custom, rotate: mine.rotate ?? store.rotate, character: mine.character ?? store.character, look: { owner: store.isOwner(key), own: !store.isOwner(key) && Object.keys(mine).length > 0 }, voices: Object.fromEntries(CHARACTERS.map((c) => { const v = mine.voices?.[c.id] ?? store.voices[c.id]; return [c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id)]; })), unlocked: isUnlocked(key), scenes: await scenesNow(), scenesRefused: store.scenesRefused, colors: store.colors, sun: sunTimes(),
-      weather: place.weather(), lists: lists.all(), recipes: recipes.summary(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: store.place?.timeZone ?? "", contact: isUnlocked(key) ? store.contact : "" },
+      weather: place.weather(), lists: lists.all(), recipes: recipes.summary(), timers: store.timers(me.id), reminders: store.reminders(me.id), apple: { can: true, ...apple.chosen(me.id) }, wake: store.wakeTaught(), place: { zip: store.place?.zip ?? "", place: store.place?.place ?? "", timeZone: homeZone(), contact: isUnlocked(key) ? store.contact : "" },
     });
   // A device's own look. The home's look belongs to the owner's device (set in /api/home, with the PIN); every other
   // phone or tablet starts on it, and may change its own without a PIN. What it never changed keeps following the home.
@@ -690,7 +696,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act")) {
     const b = await body(req);
     const deps: TalkDeps = {
-      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: store.place?.timeZone ?? ha.timeZone ?? "", food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
+      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: homeZone(), food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
       control: (r) => devices.control(r),
       runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
       music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
@@ -803,7 +809,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (!id) return json(res, 404, { error: "That scene is gone." });
     { const sc = store.scenes().find((x) => x.id === id)!; say(`${b.id ? "Changed" : "Made"} the scene "${sc.name}" for ${sc.rooms?.length ? sc.rooms.map((x) => roomWord(x)).join(" and ") : roomWord(sc.room)}${sc.when?.on ? `. It runs by itself: ${whenWords(sc.when)}` : ""}`); }
     // A schedule set for a moment that has only just passed starts tomorrow; it does not fire the instant it is saved.
-    const zone = store.place?.timeZone || ha.timeZone;
+    const zone = homeZone();
     if (whenDue(cleanWhen(b.when), Date.now(), zone, sunTimes())) store.setSceneRan(id, dayKey(Date.now(), zone));
     cleanAlso(b.also).forEach((w, i) => { if (whenDue(w, Date.now(), zone, sunTimes())) store.setSceneRan(`${id}#${i + 1}`, dayKey(Date.now(), zone)); });
     changed();
