@@ -56,7 +56,7 @@ export type GoogleKind = "talk" | "live" | "picture";
 export async function google(path: string, body: unknown, o: { kind: GoogleKind; device?: string; timeout: number; /** What it was for, in the books: "recipes", "web", "scene". */ what?: string }): Promise<Response> {
   const key = ownKey();
   const init = { method: "POST", headers: { "Content-Type": "application/json" } as Record<string, string>, body: JSON.stringify(body), signal: AbortSignal.timeout(o.timeout) };
-  if (key) return fetch(`https://generativelanguage.googleapis.com/${path}?key=${key}`, init);
+  if (key) return fetch(`https://generativelanguage.googleapis.com/${path}?${path.endsWith(":streamGenerateContent") ? "alt=sse&" : ""}key=${key}`, init);
   const id = await who();
   init.headers.Authorization = `Bearer ${id.hub}.${id.secret}`;
   const r = await fetch(`${CLOUD}/api/g?path=${encodeURIComponent(path)}&kind=${o.kind}&device=${encodeURIComponent(o.device ?? "")}&v=${encodeURIComponent(version)}${o.what ? `&what=${encodeURIComponent(o.what)}` : ""}`, init);

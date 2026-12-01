@@ -53,16 +53,28 @@ function liveTools(): unknown[] {
   return (TOOLS[0].functionDeclarations as { description?: string; parameters?: any }[]).map((f) => ({ ...f, description: first(f.description), ...(f.parameters?.properties ? { parameters: { ...f.parameters, properties: props(f.parameters.properties) } } : {}) }));
 }
 
+/** The model for one-off requests that the hub cannot answer by itself: small and quick. */
+const QUICK_MODEL = process.env.VINCENT_QUICK_MODEL || "gemini-3.5-flash-lite";
+const QUICK_NOTE = `\n\nTHIS IS ONE SPOKEN REQUEST, answered aloud and then the conversation ends. Do what was asked with the tools, then say what you did in one short sentence. Answer a question in one or two short sentences. If you truly need to know something more (which room, which one), ask one short question; otherwise never ask a question back. Never say sir, madam or miss.`;
+/** The tools for a one-off request: the live set, with look_at_house (by room), the app's guide and the host's story. */
+function quickTools(): unknown[] {
+  return [{ functionDeclarations: [...liveTools(),
+    { name: "look_at_house", description: "The devices in a room, their handles and what each is doing. Give the room's name; without one, the whole house.", parameters: { type: "OBJECT", properties: { room: { type: "STRING", description: "A room's name." } } } },
+    { name: "how_the_app_works", description: "How the Vincent app itself works. Call for any \"how do I…\" question about the app." },
+    { name: "about_me", description: "Your own story, and what you think of the other hosts. Call when asked about yourself or another host." }] }];
+}
+
 export class TalkRefusal extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 
 const MODEL = process.env.VINCENT_TALK_MODEL || "gemini-3.8-flash";
 /** The model that listens and speaks. */
 const LIVE_MODEL = process.env.VINCENT_TALK_LIVE_MODEL || "gemini-3.8-live";
 /** A handle for a control that stays the same from one look at the house to the next (a spoken conversation looks more than once). */
-const handleOf = (id: string) => { let h = 5381; for (let i = 0; i < id.length; i++) h = ((h * 33) ^ id.charCodeAt(i)) >>> 0; return `c${h.toString(36).slice(0, 5)}`; };
+const handleOf = (id: string) => { let h = 5381; for (let i = 0; i < id.length; i++) h = ((h * 33) ^ id.charCodeAt(i)) >>> 0; return `c${h.toString(36)}`; };
 
 /** Who each host is, for the service that writes their words. The app's own lines (Host.tsx, the tour) set the tone these follow. */
 import { storyFor, storyBrief } from "./stories.ts";
+import { answerLocally } from "./quick.ts";
 const MANNER: Record<string, string> = {
   vincent: "Vincent, the butler: dry, courteous, unflappable. Formal British English, understated wit, never flustered, never gushing. Calls nobody 'mate'.",
   roxy: "Roxy, the house manager: warm, polished, quick. Friendly and efficient, a little playful, gets to the point.",
@@ -158,7 +170,7 @@ function stateOf(c: Control): string {
  * reply and paid for each time): devices without their state, no forecast, no recipe list. The host fetches the full
  * picture with look_at_house when it needs it.
  */
-function houseNow(h: TalkHouse, brief = false): { text: string; handles: Map<string, { d: Device; c: Control }> } {
+function houseNow(h: TalkHouse, brief = false, mini = false): { text: string; handles: Map<string, { d: Device; c: Control }> } {
   const handles = new Map<string, { d: Device; c: Control }>();
   const lines: string[] = [];
   for (const d of h.devices.filter((x) => x.status === "added")) for (const c of d.controls) {
@@ -177,8 +189,9 @@ function houseNow(h: TalkHouse, brief = false): { text: string; handles: Map<str
     ...((w?.days ?? []).length && brief ? [`Forecast: ${w!.days!.slice(0, 3).map((d) => `${new Date(d.date).toLocaleDateString("en-US", { timeZone: h.timeZone || undefined, weekday: "short" })} ${d.condition} ${Math.round(d.high)}°${d.rain !== undefined && d.rain >= 20 ? ` ${Math.round(d.rain)}% rain` : ""}`).join("; ")}.`] : []),
     ...((w?.days ?? []).length && !brief ? [`Forecast: ${w!.days!.map((d) => `${new Date(d.date).toLocaleDateString("en-US", { timeZone: h.timeZone || undefined, weekday: "long", month: "short", day: "numeric" })}: ${d.condition}, high ${Math.round(d.high)}°${d.low !== undefined ? `, low ${Math.round(d.low)}°` : ""}${d.rain !== undefined ? `, ${Math.round(d.rain)}% chance of rain` : ""}`).join("; ")}.`] : []),
     `Rooms: ${h.rooms.map((r) => r.name).join(", ") || "none yet"}.`,
+    ...(mini ? ["Devices: a room's lights (or all of them) go straight to room_lights. For anything else, call look_at_house with a room's name to see the devices there, their handles and what each is doing."] : [
     brief ? "Devices (handle, name, kind, room; call look_at_house for what each is doing now and the household's food and recipes):" : "Devices (handle, name, kind, room: state):",
-    ...(lines.length ? lines : ["(none added yet)"]),
+    ...(lines.length ? lines : ["(none added yet)"])]),
     `Scenes that can be run: ${h.scenes.map((s) => `"${s.name}"${s.room ? ` (${h.rooms.find((r) => r.id === s.room)?.name ?? "a room"})` : " (whole home)"}${s.says?.length ? ` [the household also asks for it by saying: ${s.says.map((x) => `"${x}"`).join(" or ")}]` : ""}`).join(", ") || "none"}. When someone says a scene's name or one of its phrases, or something that plainly means the same, run that scene with run_scene rather than switching devices one by one.`,
     `Timers: ${h.timers.map((t) => { const left = (Date.parse(t.ends) - Date.now()) / 1000; return `${t.name ? `"${t.name}"` : `the ${timerWords(t.seconds)} timer`}${left > 0 ? `, ${timerWords(left)} left` : ", finished and RINGING"}`; }).join("; ") || "none running"}.`,
     `Lists: ${h.lists.map((l) => `${l.name} (${l.open} to do)`).join(", ") || "none"}.`,
@@ -206,6 +219,12 @@ const TOOLS = [{ functionDeclarations: [
       value: { type: "NUMBER", description: "The brightness, volume or temperature, when the action needs one." },
       mode: { type: "STRING", enum: CLIMATE_MODES.map((m) => m.id), description: "For a thermostat's mode." },
     }, required: ["handle", "action"] } },
+  { name: "room_lights", description: "Turn every light in a room on or off, or to one brightness, in one step (use this, not control, for a room's lights or all the lights).",
+    parameters: { type: "OBJECT", properties: {
+      room: { type: "STRING", description: "The room's name as in THE HOUSE NOW, or \"all\" for every light in the house." },
+      action: { type: "STRING", enum: ["on", "off", "brightness"] },
+      value: { type: "NUMBER", description: "For brightness: 1-100." },
+    }, required: ["room", "action"] } },
   { name: "watch", description: "Open an app or input on a TV or TV box (YouTube TV, Netflix, HDMI 1). Switches it on first if it is off. Only the apps and inputs THE HOUSE NOW lists for it.",
     parameters: { type: "OBJECT", properties: {
       handle: { type: "STRING", description: "The TV or TV box's handle." },
@@ -282,16 +301,16 @@ export class Talk {
   get available(): boolean { return true; }
 
   /** One reply from the host. `turns` is the conversation so far, ending with what the person just said. */
-  async reply(character: string, turns: TalkTurn[], asker: TalkAsker, hosts?: { from?: string }): Promise<{ text: string; did: string[]; handoff?: string; recipes?: RecipeCard[]; kept?: string[]; open?: { place: string; id?: string } }> {
+  async reply(character: string, turns: TalkTurn[], asker: TalkAsker, hosts?: { from?: string }, quick?: { model?: string }): Promise<{ text: string; did: string[]; handoff?: string; recipes?: RecipeCard[]; kept?: string[]; open?: { place: string; id?: string } }> {
     if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
-    const house = await this.deps.house(), { text: now, handles } = houseNow(house);
+    const house = await this.deps.house(), { text: now, handles } = houseNow(house, !!quick, !!quick);
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
     // An app that can change hosts in the window says so: the host may then hand a typed conversation over, as a spoken one.
     const others = CHARACTERS.filter((c) => c.id !== character), pick = [...others].sort(() => Math.random() - 0.5);
     const came = hosts?.from ? CHARACTERS.find((c) => c.id === hosts.from && c.id !== character) : undefined;
-    const system = this.system(character, asker, now) + (!hosts || !others.length ? "" : `\n\nTHE OTHER HOSTS\nThis home has other hosts too: ${others.map((c) => c.name).join(", ")}. If the person asks to chat with one of them, to bring one on, or to switch to one, call bring_host, then write one short line in your own manner handing over to them by name. Never write as another host yourself.\nOnce in a conversation, and only when it is plainly winding down (the person says thanks, "okay, cool", "that's all" or the like, with nothing more to ask), add one short line in your own manner that you can always bring ${pick.length > 1 ? `${pick[0].name} or ${pick[1].name}` : pick[0].name} into the chat, or any of the others: they need only ask, for example "Hey, can I chat with ${pick[pick.length - 1].name}?". Say it once only: never if it was already said earlier in this conversation, never while they are in the middle of something, and never if the hosts have already changed in this conversation.`)
+    const system = quick ? this.system(character, asker, now, true) + QUICK_NOTE : this.system(character, asker, now) + (!hosts || !others.length ? "" : `\n\nTHE OTHER HOSTS\nThis home has other hosts too: ${others.map((c) => c.name).join(", ")}. If the person asks to chat with one of them, to bring one on, or to switch to one, call bring_host, then write one short line in your own manner handing over to them by name. Never write as another host yourself.\nOnce in a conversation, and only when it is plainly winding down (the person says thanks, "okay, cool", "that's all" or the like, with nothing more to ask), add one short line in your own manner that you can always bring ${pick.length > 1 ? `${pick[0].name} or ${pick[1].name}` : pick[0].name} into the chat, or any of the others: they need only ask, for example "Hey, can I chat with ${pick[pick.length - 1].name}?". Say it once only: never if it was already said earlier in this conversation, never while they are in the middle of something, and never if the hosts have already changed in this conversation.`)
       + (came ? `\n\nYOU HAVE JUST BEEN BROUGHT IN\n${came.name}, another of this home's hosts, was in this typed conversation and has just handed it to you, because the person asked for you by name. Write one or two short, warm lines in your own manner: thank ${came.name} in a word, say hello to the person, and ask what you can do for them. Do not call bring_host now.` : "");
-    const tools = !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }];
+    const tools = quick ? quickTools() : !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }];
     let handoff: string | undefined;
     const contents: any[] = came ? [{ role: "user", parts: [{ text: `Hello, ${CHARACTERS.find((c) => c.id === character)?.name ?? "there"}.` }] }] : turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) + (Array.isArray(t.recipes) && t.recipes.length ? `\n[Recipes on the screen, in order, with the ids save_recipe takes: ${t.recipes.slice(0, 8).map((r, i) => `${i + 1}. "${String(r.title).slice(0, 80)}" (id ${String(r.id).replace(/[^a-f0-9]/g, "").slice(0, 12)})`).join("; ")}]` : "") }] }));
     const did: string[] = [], cards: RecipeCard[] = [], kept: string[] = [];
@@ -302,7 +321,7 @@ export class Talk {
     for (let round = 0; round < 7; round++) {
       let r: Response;
       try {
-        r = await google(`v1beta/models/${MODEL}:generateContent`, { systemInstruction: { parts: [{ text: system }] }, contents, tools, safetySettings: again ? SAFETY_AGAIN : SAFETY, generationConfig: { temperature: 0.8, maxOutputTokens: 2000 } }, { kind: "talk", device: asker.id, timeout: 25_000 });
+        r = await google(`v1beta/models/${quick ? quick.model ?? QUICK_MODEL : MODEL}:generateContent`, { systemInstruction: { parts: [{ text: system }] }, contents, tools, safetySettings: again ? SAFETY_AGAIN : SAFETY, generationConfig: { temperature: 0.8, maxOutputTokens: 2000, ...(quick ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } }, { kind: "talk", device: asker.id, timeout: 25_000, ...(quick ? { what: "quick" } : {}) });
       } catch (e) {
         if (e instanceof CloudLimit) throw new TalkRefusal("limit", LIMIT_WORDS);
         // Too slow is not the same as offline: say which.
@@ -333,7 +352,7 @@ export class Talk {
           answers.push({ functionResponse: { name, response: to && !came ? { ok: true, instruction: `${to.name} joins as soon as you finish. Write your one short handing-over line now, and nothing else.` } : { ok: false, error: "There is no host by that name here." } } });
           continue;
         }
-        const result = await this.act(String(name), args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
+        const result = await (quick ? this.actFor(String(name), args ?? {}, { ...asker, character }) : this.act(String(name), args ?? {}, handles, house, barred)).catch((e: Error) => ({ ok: false, error: e.message }));
         if ((result as any).ok && (result as any).did) did.push((result as any).did);
         // Cards are for the screen; the host is told only what it needs to name them.
         const { recipes: shown, kept: k, open: o, ...forHost } = result as any;
@@ -358,6 +377,30 @@ export class Talk {
    * The app talks to the service directly (sound should not take a detour through the hub); the key never leaves the hub.
    * What the host is asked to do comes back here, to `actFor`, and is checked like everything else.
    */
+  /**
+   * A one-off spoken request ("Hey Vincent, turn off the kitchen lights"): answered by the hub itself when the meaning is
+   * certain (quick.ts, no AI), otherwise by a small model told only what it needs. `tier` says which answered.
+   * A reply that asks something back is marked `asks`: the app then opens the live conversation for the answer.
+   */
+  async quick(character: string, said: string, asker: TalkAsker, o: { model?: string; tier?: 1 | 2 } = {}): Promise<{ text: string; did: string[]; tier: 1 | 2; intent?: string; asks: boolean; recipes?: RecipeCard[]; open?: { place: string; id?: string }; handoff?: string; kept?: string[] }> {
+    if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
+    const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
+    if (o.tier !== 2) {
+      const house = await this.deps.house();
+      const local = await answerLocally(said, house as any, character, asker.room, {
+        control: async (req) => { await this.deps.control(req); },
+        runScene: (scene) => this.deps.runScene(scene, (kind) => !barred(kind)),
+        setTimer: (seconds, name) => this.deps.setTimer(seconds, name),
+        stopTimer: (id) => this.deps.stopTimer(id),
+        listAdd: (id, text) => this.deps.listAdd(id, text),
+        allowed: (kind) => !barred(kind),
+      });
+      if (local) { for (const d of local.did) this.deps.say(`${d}, by asking the host`, "settings"); return { text: local.text, did: local.did, tier: 1, intent: local.intent, asks: false }; }
+    }
+    const r = await this.reply(character, [{ role: "you", text: said }], asker, undefined, { model: o.model });
+    return { ...r, tier: 2, asks: /\?\s*$/.test(r.text) };
+  }
+
   async live(character: string, voice: { locale: string; voice: string }, earlier: TalkTurn[], asker: TalkAsker): Promise<{ url: string; setup: unknown }> {
     if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
     let pass = "";
@@ -571,6 +614,22 @@ export class Talk {
       catch { await new Promise((r) => setTimeout(r, 2500)); await this.deps.input(c.id, app); }
       this.deps.say(`Opened ${app} on ${label}, by asking the host`, "media");
       return { ok: true, did: `Opened ${app} on ${label}` };
+    }
+    if (name === "room_lights") {
+      if (barred("light")) return { ok: false, error: `The home's owner has not allowed this device to control ${RULES.find((r) => r.id === ruleFor("light"))?.name.toLowerCase()}.` };
+      const wanted = String(args.room ?? "").trim().toLowerCase(), everywhere = /^(all|everywhere|every room|the house|the whole house|whole house|house)$/.test(wanted);
+      const room = everywhere ? undefined : house.rooms.find((r) => r.name.toLowerCase() === wanted) ?? house.rooms.find((r) => wanted && (r.name.toLowerCase().includes(wanted) || wanted.includes(r.name.toLowerCase())));
+      const all = house.devices.filter((x) => x.status === "added").flatMap((x) => x.controls.filter((c) => c.kind === "light" && c.available).map((c) => ({ d: x, c })));
+      if (!room && !everywhere) return { ok: false, error: `Ask which room. Rooms with lights: ${[...new Set(all.flatMap((x) => x.d.rooms))].map((id) => house.rooms.find((r) => r.id === id)?.name).filter(Boolean).join(", ")}.` };
+      const lights = everywhere ? all : all.filter((x) => x.d.rooms.includes(room!.id));
+      if (!lights.length) return { ok: false, error: `There are no lights in ${room!.name}.` };
+      const action = String(args.action ?? ""), value = typeof args.value === "number" ? Math.max(1, Math.min(100, Math.round(args.value))) : undefined;
+      if (!["on", "off", "brightness"].includes(action)) return { ok: false, error: "Lights can be turned on, off or set to a brightness." };
+      if (action === "brightness" && value === undefined) return { ok: false, error: "A brightness is needed, 1 to 100." };
+      for (const x of lights) await this.deps.control(action === "brightness" ? ((x.c as any).dimmable ? { id: x.c.id, action: "brightness", value } : { id: x.c.id, action: "on" }) as ControlRequest : { id: x.c.id, action: action as ControlRequest["action"] });
+      const place = everywhere ? "every light in the house" : `the ${room!.name} lights`, words = action === "brightness" ? `Set ${place} to ${value}%` : `Turned ${action} ${place}`;
+      this.deps.say(`${words}, by asking the host`, ruleFor("light") ?? "settings");
+      return { ok: true, did: words };
     }
     if (name !== "control") return { ok: false, error: "No such tool." };
     const at = handles.get(String(args.handle ?? ""));

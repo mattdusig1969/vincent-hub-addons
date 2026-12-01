@@ -66,7 +66,7 @@ import { Intercom } from "./intercom.ts";
 import { HouseLine } from "./houseline.ts";
 import { Talk, TalkRefusal, type TalkDeps } from "./talk.ts";
 import { draftScene } from "./scenedraft.ts";
-import { speak } from "./speak.ts";
+import { speak, speakStream } from "./speak.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Recipes, RecipeRefusal, shoppingPlan } from "./recipes.ts";
@@ -693,7 +693,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     reportLive(me.id, { model: String(b.model ?? "").slice(0, 60), seconds: Math.min(7200, Math.max(0, Number(b.seconds) || 0)), readings: Array.isArray(b.readings) ? b.readings.slice(0, 400) : [] }).catch(() => {});
     return json(res, 200, { ok: true });
   }
-  if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act")) {
+  if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act" || path === "/api/talk/quick" || path === "/api/talk/voice")) {
     const b = await body(req);
     const deps: TalkDeps = {
       house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: homeZone(), food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
@@ -721,6 +721,26 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       if (path === "/api/talk/live") {
         const c = CHARACTERS.find((x) => x.id === who) ?? CHARACTERS[0], v = mine.voices?.[c.id] ?? store.voices[c.id];
         return json(res, 200, { ok: true, ...(await talk.live(c.id, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id), earlier, asker)) });
+      }
+      // A one-off spoken request: the hub's own answer when it is certain, else a small model (talk.ts quick()).
+      if (path === "/api/talk/quick") {
+        const said = String(b.said ?? "").trim().slice(0, 300);
+        if (!said) return json(res, 400, { error: "Nothing was asked." });
+        const t0 = Date.now(), out = await talk.quick(who, said, { ...asker, character: who }, { model: typeof b.model === "string" ? b.model : undefined, tier: b.tier === 2 ? 2 : undefined });
+        if (out.did.length) changed();
+        console.log(`[quick] tier ${out.tier}${out.intent ? ` (${out.intent})` : ""} in ${Date.now() - t0} ms: "${said.slice(0, 60)}"`);
+        return json(res, 200, { ok: true, ...out });
+      }
+      // The host's reply read aloud in its own voice, sent as it is made: one line of JSON per piece of sound.
+      if (path === "/api/talk/voice") {
+        const text = String(b.text ?? "").trim().slice(0, 600);
+        if (!text) return json(res, 400, { error: "Nothing to say." });
+        const c = CHARACTERS.find((x) => x.id === who) ?? CHARACTERS[0], v = mine.voices?.[c.id] ?? store.voices[c.id];
+        res.writeHead(200, { ...CORS, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+        try { await speakStream(text, v && c.voices.some((x) => x.id === v.voice) ? v : defaultVoice(c.id), me.id, (pcm, rate) => res.write(`${JSON.stringify({ rate, pcm })}\n`)); }
+        catch (e) { res.write(`${JSON.stringify({ error: (e as Error).message })}\n`); }
+        res.end();
+        return;
       }
       if (path === "/api/talk/act") { const out = await talk.actFor(String(b.name ?? ""), b.args, { ...asker, character: who }); if (out.did) changed(); return json(res, 200, out); }
     } catch (e) {
