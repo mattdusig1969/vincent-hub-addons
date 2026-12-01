@@ -382,7 +382,7 @@ export class Talk {
    * certain (quick.ts, no AI), otherwise by a small model told only what it needs. `tier` says which answered.
    * A reply that asks something back is marked `asks`: the app then opens the live conversation for the answer.
    */
-  async quick(character: string, said: string, asker: TalkAsker, o: { model?: string; tier?: 1 | 2 } = {}): Promise<{ text: string; did: string[]; tier: 1 | 2; intent?: string; asks: boolean; recipes?: RecipeCard[]; open?: { place: string; id?: string }; handoff?: string; kept?: string[] }> {
+  async quick(character: string, said: string, asker: TalkAsker, o: { model?: string; tier?: 1 | 2; local?: boolean } = {}): Promise<{ text: string; did: string[]; tier: 0 | 1 | 2; intent?: string; asks: boolean; recipes?: RecipeCard[]; open?: { place: string; id?: string }; handoff?: string; kept?: string[] }> {
     if (asker.deny.includes("talk")) throw new TalkRefusal("rule", "This device is not allowed to talk to the host. The home's owner can change that in Settings.");
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
     if (o.tier !== 2) {
@@ -396,6 +396,8 @@ export class Talk {
         allowed: (kind) => !barred(kind),
       });
       if (local) { for (const d of local.did) this.deps.say(`${d}, by asking the host`, "settings"); return { text: local.text, did: local.did, tier: 1, intent: local.intent, asks: false }; }
+      // The hub alone (`local`): what it cannot answer itself goes to the live conversation (tier 0 = nothing done here).
+      if (o.local) return { text: "", did: [], tier: 0, asks: false };
     }
     const r = await this.reply(character, [{ role: "you", text: said }], asker, undefined, { model: o.model });
     return { ...r, tier: 2, asks: /\?\s*$/.test(r.text) };

@@ -726,7 +726,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       if (path === "/api/talk/quick") {
         const said = String(b.said ?? "").trim().slice(0, 300);
         if (!said) return json(res, 400, { error: "Nothing was asked." });
-        const t0 = Date.now(), out = await talk.quick(who, said, { ...asker, character: who }, { model: typeof b.model === "string" ? b.model : undefined, tier: b.tier === 2 ? 2 : undefined });
+        const t0 = Date.now(), out = await talk.quick(who, said, { ...asker, character: who }, { model: typeof b.model === "string" ? b.model : undefined, tier: b.tier === 2 ? 2 : undefined, local: b.local === true });
         if (out.did.length) changed();
         console.log(`[quick] tier ${out.tier}${out.intent ? ` (${out.intent})` : ""} in ${Date.now() - t0} ms: "${said.slice(0, 60)}"`);
         return json(res, 200, { ok: true, ...out });
