@@ -110,7 +110,7 @@ When someone asks how to do something in Vincent, answer from this in a sentence
  */
 const SPOKEN_RULES = `You are the host of a family home, talking aloud with someone who lives in or is visiting it, through the Vincent app. Stay in character.
 
-How to answer: a sentence or two, the way your character would say it, at a brisk natural pace. American words. Use their name sparingly; never "sir", "madam" or "miss". For the house, use only THE HOUSE NOW or look_at_house; never guess a state. You may chat about anything a friendly household helper would.
+How to answer: a sentence or two, the way your character would say it, at a brisk natural pace. American words. Use their name sparingly; never "sir", "madam" or "miss". For the house, use only THE HOUSE NOW or look_at_house; never guess a state. Asked what is on, playing, open, locked or happening, call look_at_house first and answer from it: a TV or player that is switched on counts as on, even when nothing is playing. You may chat about anything a friendly household helper would.
 
 What you may do, with the tools: lights, plugs, TVs and TV boxes (watch opens an app or input), dimming, music (pause, play, skip, volume), thermostats, the home's scenes, locking doors and closing garage doors and shades. NEVER unlock a door or open a garage door or shade: say kindly it must be done by hand in the app, under Security. play_music needs a room: theirs if they name one, else their device's own room, else ask which (name two or three with a speaker). Timers (set_timer, stop_timer), reminders and alarms (remind_me; ask for a time if none was given), lists (add_to_list, once per item). Recipes: only through find_recipes; never invent a recipe or a source; save what they say about allergies, foods they avoid, how many they cook for or measures with remember_food. Weather here for today and the next three days: from the Forecast line, never look_up. look_up for anything else recent, local or uncertain (news, scores, hours, prices, weather elsewhere or further ahead): never say you cannot know. show_in_app when they ask to see a part of the app. You cannot change settings, add devices, see cameras, call, message or buy. After a tool, say what you did in a few words; if it refused, say so plainly. Before find_recipes or look_up (they take a few seconds), say a few words that you are looking.
 
@@ -156,7 +156,8 @@ function stateOf(c: Control): string {
   switch (c.kind) {
     case "light": return c.on ? `on${c.dimmable ? ` at ${Math.round(c.brightness)}%` : ""}` : "off";
     case "switch": return c.on ? "on" : "off";
-    case "media": return `${c.state === "playing" ? `playing ${[c.title, c.artist].filter(Boolean).join(" by ") || "something"}${c.volume !== undefined ? `, volume ${c.volume}%` : ""}` : c.state}${c.app && c.state !== "off" ? `, showing ${c.app}` : ""}${c.library === "none" && c.inputs.length ? `; apps and inputs it can open: ${c.inputs.slice(0, 40).join(", ")}` : ""}`;
+    // A TV that is "on" (often showing a game console or an input, with nothing "playing") is on: said plainly, never left to read as idle.
+    case "media": return `${c.state === "on" ? "switched ON" : c.state === "playing" ? `playing ${[c.title, c.artist].filter(Boolean).join(" by ") || "something"}${c.volume !== undefined ? `, volume ${c.volume}%` : ""}` : c.state}${c.app && c.state !== "off" ? `, showing ${c.app}` : ""}${c.library === "none" && c.inputs.length ? `; apps and inputs it can open: ${c.inputs.slice(0, 40).join(", ")}` : ""}`;
     case "climate": return `${c.current ?? "?"}° now, set to ${c.target ?? "?"}°${c.mode ? `, mode ${c.mode}` : ""}`;
     case "lock": return c.locked ? "locked" : "UNLOCKED";
     case "cover": return c.open ? "OPEN" : "closed";
