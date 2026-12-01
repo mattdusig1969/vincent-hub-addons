@@ -81,10 +81,17 @@ function wordsFor(allergy: string): string[] {
 /** "Gluten-free" and "dairy-free" read as gluten and dairy. Nothing is matched inside "free" words. */
 const FREE = /\b(gluten|dairy|egg|nut|soy|sesame|lactose)[- ]free\b/gi;
 
-/** Which of the household's allergies this line seems to hold. A word alone is matched, so "eggplant" is not egg. */
+/** What a "free" word clears: "gluten-free flour" holds no gluten, "dairy-free butter" no dairy. */
+const CLEARS: Record<string, string[]> = { gluten: ["gluten"], dairy: ["dairy"], lactose: ["dairy"], egg: ["eggs"], nut: ["peanuts", "tree nuts"], soy: ["soy"], sesame: ["sesame"] };
+const idOf = (allergy: string) => { const a = allergy.trim().toLowerCase(); return ALLERGENS.find((x) => x.id === a || x.name.toLowerCase() === a || (a.length > 3 && x.id.startsWith(a.replace(/s$/, ""))))?.id ?? a; };
+
+/** Which of the household's allergies this line seems to hold. A word alone is matched, so "eggplant" is not egg.
+ *  A line that says it is free of something ("Gluten-Free Measure for Measure Flour") is never marked for it. */
 export function allergensIn(line: string, allergies: string[]): string[] {
-  const text = ` ${line.toLowerCase().replace(FREE, " ")} `;
-  return allergies.filter((a) => wordsFor(a).some((w) => new RegExp(`(?<![a-z])${esc(w)}(?:s|es)?(?![a-z])`).test(text)));
+  const lower = line.toLowerCase();
+  const cleared = new Set([...lower.matchAll(FREE)].flatMap((m) => CLEARS[m[1]] ?? []));
+  const text = ` ${lower.replace(FREE, " ")} `;
+  return allergies.filter((a) => !cleared.has(idOf(a)) && wordsFor(a).some((w) => new RegExp(`(?<![a-z])${esc(w)}(?:s|es)?(?![a-z])`).test(text)));
 }
 /** Every allergy a whole recipe touches. */
 export function recipeWarnings(r: { title: string; ingredients: string[] }, allergies: string[]): string[] {
