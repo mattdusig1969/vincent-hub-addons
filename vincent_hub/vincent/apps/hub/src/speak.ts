@@ -30,6 +30,21 @@ export async function speak(text: string, voice: { voice: string; locale: string
   return out;
 }
 
+const CLOUD_VOICE = process.env.VINCENT_CLOUD_VOICE !== "0";
+
+/** A line read by Cloud Text-to-Speech, in pieces of about a quarter of a second (raw 16-bit sound, base64). */
+async function cloudVoice(text: string, voice: { voice: string; locale: string }, device?: string): Promise<{ rate: number; pieces: string[] }> {
+  const locale = /^[a-z]{2}-[A-Z]{2}$/.test(voice.locale) ? voice.locale : "en-US", rate = 24000;
+  const r = await google("v1/text:synthesize", { input: { text }, voice: { languageCode: locale, name: `${locale}-Chirp3-HD-${voice.voice}` }, audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: rate } }, { kind: "talk", device, timeout: 15_000, what: "speak" });
+  const j: any = await r.json().catch(() => ({}));
+  if (!r.ok || !j.audioContent) throw new Error(`not made (${r.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 100)}` : ""})`);
+  let wav = Buffer.from(j.audioContent, "base64");
+  if (wav.toString("ascii", 0, 4) === "RIFF") { const at = wav.indexOf("data"); wav = wav.subarray(at >= 0 ? at + 8 : 44); }
+  const pieces: string[] = [], step = rate / 2; // a quarter of a second of 16-bit sound
+  for (let i = 0; i < wav.length; i += step) pieces.push(wav.subarray(i, i + step).toString("base64"));
+  return { rate, pieces };
+}
+
 /** The voice for a host's spoken replies: streamed, so the first words play while the rest is still being made. */
 const VOICE_MODEL = process.env.VINCENT_VOICE_MODEL || "gemini-3.8-flash-tts";
 const said = new Map<string, { rate: number; pieces: string[] }>();
@@ -42,6 +57,17 @@ export async function speakStream(text: string, voice: { voice: string; locale: 
   const key = createHash("sha1").update(`${VOICE_MODEL}|${voice.voice}|${text}`).digest("hex");
   const had = said.get(key);
   if (had) { for (const p of had.pieces) piece(p, had.rate); return { cached: true }; }
+  // Cloud Text-to-Speech first: the same voices (Chirp 3 HD), a far larger daily allowance than the Gemini voice model.
+  // Anything wrong with it (no key yet, a refusal) falls back to the Gemini voice below.
+  if (CLOUD_VOICE) {
+    try {
+      const out = await cloudVoice(text, voice, device);
+      if (said.size > 60) said.delete(said.keys().next().value!);
+      said.set(key, out);
+      for (const p of out.pieces) piece(p, out.rate);
+      return { cached: false };
+    } catch (e) { console.log(`[speak] cloud voice: ${(e as Error).message}; the Gemini voice instead`); }
+  }
   const r = await google(`v1beta/models/${VOICE_MODEL}:streamGenerateContent`, {
     contents: [{ parts: [{ text: `Say this naturally, at a brisk conversational pace: ${text}` }] }],
     generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.voice } } } },
