@@ -1,0 +1,15 @@
+{
+  "traditional/vincent": "evening",
+  "traditional/otto": "evening",
+  "traditional/roxy": "evening",
+  "traditional/julian": "evening",
+  "traditional/ernest": "evening",
+  "traditional/sora": "evening",
+  "modern/vincent": "afternoon",
+  "modern/otto": "morning",
+  "modern/roxy": "morning",
+  "modern/julian": "afternoon",
+  "modern/sora": "afternoon",
+  "modern/ernest": "morning",
+  "contemporary/vincent": "morning"
+}

@@ -85,10 +85,10 @@ export async function applePush(env: "production" | "sandbox", token: string, pa
  * owner's details change. It is how a home's use of the AI is tied to its owner's account and plan.
  */
 export async function checkIn(about: () => Promise<Record<string, unknown>>): Promise<{ plan?: string; trialStarted?: string } | undefined> {
-  if (ownKey()) return undefined; // a developer's own key: this hub does not use our service
+  // Every home checks in, even one with a developer's own key (its AI bill is not ours, but its owner is still a customer).
   try {
     const id = await who();
-    const r = await fetch(`${CLOUD}/api/checkin`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ ...(await about()), version }), signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${CLOUD}/api/checkin`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ ...(await about()), version, ownKey: !!ownKey() }), signal: AbortSignal.timeout(15_000) });
     if (r.status === 401) me = undefined;
     if (!r.ok) { console.log(`[cloud] check-in not taken: ${r.status}`); return undefined; }
     return (await r.json()) as { plan?: string; trialStarted?: string };
