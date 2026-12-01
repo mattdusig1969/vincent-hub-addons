@@ -116,7 +116,7 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
 
   let r: Response;
   try {
-    r = await google(`v1beta/models/${MODEL}:generateContent`, { systemInstruction: { parts: [{ text: RULES }] }, contents: [{ role: "user", parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 3000, responseMimeType: "application/json", responseSchema: SCHEMA } }, { kind: "talk", device: deps.device, timeout: 40_000 });
+    r = await google(`v1beta/models/${MODEL}:generateContent`, { systemInstruction: { parts: [{ text: RULES }] }, contents: [{ role: "user", parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 3000, responseMimeType: "application/json", responseSchema: SCHEMA } }, { kind: "talk", device: deps.device, timeout: 40_000, what: "scene" });
   } catch (e) {
     if (e instanceof CloudLimit) throw new TalkRefusal("limit", "Your host has done as much as they can for today. Make the scene by hand, or try again tomorrow.");
     if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") throw new TalkRefusal("slow", "That took too long. Try again.");

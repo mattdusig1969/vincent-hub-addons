@@ -87,7 +87,7 @@ import { guestApi, guestOwner, guestPublic, type GuestDeps } from "./guests.ts";
 import { store } from "./store.ts";
 import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
-import { cloudVersion } from "./cloud.ts";
+import { cloudVersion, checkIn, reportLive } from "./cloud.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
 import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
@@ -201,6 +201,17 @@ async function software(fresh = false): Promise<Software> {
 
 let myVersion = "";
 software().then((s) => { myVersion = s.version; cloudVersion(s.version); });
+/** What this home tells Vincent's service about itself (cloud.ts checkIn): only once it has an owner. */
+async function aboutHome(): Promise<Record<string, unknown>> {
+  const added = (await devices.all()).filter((d) => d.status === "added");
+  const kinds: Record<string, number> = {};
+  for (const d of added) kinds[d.category] = (kinds[d.category] ?? 0) + 1;
+  return { owner: store.owner, contact: store.contact, name: store.homeName, zip: store.place?.zip ?? "", place: store.place?.place ?? "", devices: kinds, rooms: store.rooms().length, phones: store.phones().length };
+}
+let checkedAt = 0;
+const checkInNow = () => { if (!store.owner) return; checkedAt = Date.now(); checkIn(aboutHome).then((r) => { if (r) console.log(`[cloud] checked in (${r.plan ?? "?"})`); }).catch(() => {}); };
+setTimeout(checkInNow, 60_000);
+setInterval(() => { if (Date.now() - checkedAt > 24 * 3_600_000) checkInNow(); }, 3_600_000);
 /** Copies of the home, and bringing a home over from another hub. Only on a real hub. */
 const backup = process.env.SUPERVISOR_TOKEN ? new Backup(supervisor, () => myVersion) : null;
 // A move that was cut short after the hub's own records arrived is finished at the next start.
@@ -671,6 +682,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return json(res, 200, { ok: true });
   }
   // Talking to the host. See talk.ts.
+  if (m === "POST" && path === "/api/talk/usage") {
+    const b = await body(req);
+    reportLive(me.id, { model: String(b.model ?? "").slice(0, 60), seconds: Math.min(7200, Math.max(0, Number(b.seconds) || 0)), readings: Array.isArray(b.readings) ? b.readings.slice(0, 400) : [] }).catch(() => {});
+    return json(res, 200, { ok: true });
+  }
   if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act")) {
     const b = await body(req);
     const deps: TalkDeps = {
@@ -1190,6 +1206,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     }
     roomIds(b); // rooms named during home setup
     if (typeof b.contact === "string" && b.contact.trim()) store.setContact(b.contact);
+    // The owner's details or the home's name changed: the service hears now, not tomorrow.
+    if (["contact", "name", "zip"].some((k) => typeof b[k] === "string" && b[k].trim())) setTimeout(checkInNow, 3000);
     // The ZIP code last: it is the one part that can be refused, and the rest should stand either way.
     if (typeof b.zip === "string" && b.zip.trim()) {
       try { await place.set(b.zip, typeof b.timeZone === "string" ? b.timeZone : undefined); }

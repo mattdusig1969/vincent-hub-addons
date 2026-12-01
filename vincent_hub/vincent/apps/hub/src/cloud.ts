@@ -53,13 +53,13 @@ export type GoogleKind = "talk" | "live" | "picture";
  * Asks Google's service for something: `path` as Google names it (`v1beta/models/x:generateContent`), `body` as Google wants it.
  * The answer is Google's own, whichever way it travelled. Throws CloudLimit when the home may not ask again today.
  */
-export async function google(path: string, body: unknown, o: { kind: GoogleKind; device?: string; timeout: number }): Promise<Response> {
+export async function google(path: string, body: unknown, o: { kind: GoogleKind; device?: string; timeout: number; /** What it was for, in the books: "recipes", "web", "scene". */ what?: string }): Promise<Response> {
   const key = ownKey();
   const init = { method: "POST", headers: { "Content-Type": "application/json" } as Record<string, string>, body: JSON.stringify(body), signal: AbortSignal.timeout(o.timeout) };
   if (key) return fetch(`https://generativelanguage.googleapis.com/${path}?key=${key}`, init);
   const id = await who();
   init.headers.Authorization = `Bearer ${id.hub}.${id.secret}`;
-  const r = await fetch(`${CLOUD}/api/g?path=${encodeURIComponent(path)}&kind=${o.kind}&device=${encodeURIComponent(o.device ?? "")}&v=${encodeURIComponent(version)}`, init);
+  const r = await fetch(`${CLOUD}/api/g?path=${encodeURIComponent(path)}&kind=${o.kind}&device=${encodeURIComponent(o.device ?? "")}&v=${encodeURIComponent(version)}${o.what ? `&what=${encodeURIComponent(o.what)}` : ""}`, init);
   if (r.status === 429) { const j = (await r.json().catch(() => ({}))) as { scope?: string }; console.log(`[cloud] ${o.kind} refused: ${j.scope ?? "limit"}`); throw new CloudLimit(String(j.scope ?? "home")); }
   if (r.status === 401) { me = undefined; console.log("[cloud] this home's name was not accepted"); }
   return r;
@@ -77,4 +77,29 @@ export async function applePush(env: "production" | "sandbox", token: string, pa
     if (!r.ok) return { status: 0, reason: r.status === 503 ? "service not ready" : r.status === 429 ? "service limit" : `service ${r.status}` };
     return (await r.json()) as { status: number; reason?: string };
   } catch (e) { return { status: 0, reason: `service: ${(e as Error).message}` }; }
+}
+
+/**
+ * Tells Vincent's service whose home this is and what it has: the owner's name and email or mobile (given at setup),
+ * the home's name and ZIP, and how many devices of each kind, rooms and phones. Sent at start, once a day and when the
+ * owner's details change. It is how a home's use of the AI is tied to its owner's account and plan.
+ */
+export async function checkIn(about: () => Promise<Record<string, unknown>>): Promise<{ plan?: string; trialStarted?: string } | undefined> {
+  if (ownKey()) return undefined; // a developer's own key: this hub does not use our service
+  try {
+    const id = await who();
+    const r = await fetch(`${CLOUD}/api/checkin`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ ...(await about()), version }), signal: AbortSignal.timeout(15_000) });
+    if (r.status === 401) me = undefined;
+    if (!r.ok) { console.log(`[cloud] check-in not taken: ${r.status}`); return undefined; }
+    return (await r.json()) as { plan?: string; trialStarted?: string };
+  } catch (e) { console.log(`[cloud] check-in failed: ${(e as Error).message}`); return undefined; }
+}
+
+/** What one spoken conversation used (the phone talks to Google directly, so this is the only way it reaches the books). */
+export async function reportLive(device: string, u: { model: string; seconds: number; readings: unknown[] }): Promise<void> {
+  if (ownKey()) return;
+  try {
+    const id = await who();
+    await fetch(`${CLOUD}/api/live-usage?device=${encodeURIComponent(device)}&v=${encodeURIComponent(version)}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify(u), signal: AbortSignal.timeout(15_000) });
+  } catch (e) { console.log(`[cloud] live usage not reported: ${(e as Error).message}`); }
 }

@@ -186,7 +186,7 @@ export class Recipes {
 Each must be a single recipe on its own page (not a collection, list or round-up, not a video only), from a well-known recipe site such as Allrecipes, BBC Good Food, Serious Eats, NYT Cooking, Bon Appétit, Simply Recipes, RecipeTin Eats, Food52, Love and Lemons, Epicurious, Taste of Home, King Arthur Baking, Delish, The Kitchn, Cookie and Kate, Minimalist Baker, Sally's Baking Addiction, Once Upon a Chef. Use several different sites.${this.refused.size ? ` Never these sites: ${[...this.refused].join(", ")}.` : ""}${skip.length ? ` Not these pages: ${skip.join(" ")}` : ""}
 Reply with only the full address of each page, one per line, nothing else.`;
       let r: Response;
-      try { r = await google(`v1beta/models/${MODEL}:generateContent`, { contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ googleSearch: {} }], generationConfig: { temperature: 0.4 + round * 0.3, maxOutputTokens: 2000 } }, { kind: "talk", device: o.device, timeout: 25_000 }); }
+      try { r = await google(`v1beta/models/${MODEL}:generateContent`, { contents: [{ role: "user", parts: [{ text: prompt }] }], tools: [{ googleSearch: {} }], generationConfig: { temperature: 0.4 + round * 0.3, maxOutputTokens: 2000 } }, { kind: "talk", device: o.device, timeout: 25_000, what: "recipes" }); }
       catch (e) { if (e instanceof CloudLimit) throw e; if (read.length) break; throw new RecipeRefusal("The recipe search could not reach the internet just now."); }
       const j: any = await r.json().catch(() => ({}));
       if (!r.ok) { console.log(`[recipes] search said ${r.status}: ${String(j?.error?.message ?? "").slice(0, 160)}`); if (read.length) break; throw new RecipeRefusal("The recipe search did not answer. Try again in a moment."); }
