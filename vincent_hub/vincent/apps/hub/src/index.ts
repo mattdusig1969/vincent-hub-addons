@@ -70,7 +70,7 @@ import { speak, speakStream } from "./speak.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Recipes, RecipeRefusal, shoppingPlan } from "./recipes.ts";
-import { CloudLimit, allowance } from "./cloud.ts";
+import { CloudLimit, allowance, buy } from "./cloud.ts";
 import { Apple } from "./apple.ts";
 import { Portraits, pictureType } from "./portraits.ts";
 import { dir as dataDir } from "./store.ts";
@@ -688,8 +688,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return json(res, 200, { ok: true });
   }
   // The chat window's meter: this month's conversation allowance, each device by the name the home gave it.
-  if (m === "GET" && path === "/api/allowance") {
-    const a = await allowance(new URL(req.url ?? "", "http://x").searchParams.has("fresh"));
+  if ((m === "GET" && path === "/api/allowance") || (m === "POST" && path === "/api/allowance/buy")) {
+    let a;
+    if (m === "POST") {
+      const b = await body(req), what = String(b.buy ?? "");
+      if (!["topup", "unlimited", "test-out", "standard"].includes(what)) return json(res, 400, { error: "Buy what?" });
+      const r = await buy(what);
+      if (!r.ok || !r.a) return json(res, 503, { error: r.error });
+      say(what === "topup" ? "Added a $5 top-up" : what === "unlimited" ? "Moved the home to the unlimited plan" : what === "standard" ? "Moved the home back to the standard plan" : "Tested running out of conversation", "settings");
+      a = r.a;
+    } else a = await allowance(new URL(req.url ?? "", "http://x").searchParams.has("fresh"));
     if (!a) return json(res, 200, { ok: true, known: false });
     const phones = store.phones();
     const named = a.devices.map((d) => { const p = phones.find((x) => x.id === d.device); return { ...d, name: p ? p.name || p.person : d.device === "hub" ? "The hub" : "Another device", person: p?.person ?? "", mine: d.device === me.id }; });

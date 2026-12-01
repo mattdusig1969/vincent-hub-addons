@@ -98,7 +98,7 @@ export async function checkIn(about: () => Promise<Record<string, unknown>>): Pr
 export interface Allowance {
   plan: string; unlimited: boolean; allowance: number | null; spent: number; allowanceLeft: number | null; topup: number; topupLeft: number;
   left: number | null; share: number | null; conversationsLeft: number | null; conversations: number; each: number; resets: string; runsOut: string | null;
-  devices: { device: string; spent: number; uses: number; share: number }[]; topupOffer: { price: number; usd: number }; topupsThisMonth: number;
+  devices: { device: string; spent: number; uses: number; share: number }[]; topupOffer: { price: number; usd: number }; topupsThisMonth: number; simulated?: boolean;
 }
 let allowanceCache: { at: number; a: Allowance } | undefined;
 /** This home's conversation allowance this month (the chat window's meter). Read at most once a minute; undefined if unread. */
@@ -114,6 +114,18 @@ export async function allowance(fresh = false): Promise<Allowance | undefined> {
     allowanceCache = { at: Date.now(), a };
     return a;
   } catch (e) { console.log(`[cloud] allowance unread: ${(e as Error).message}`); return allowanceCache?.a; }
+}
+
+/** A purchase from the meter: a top-up or the unlimited plan (simulated while the service says so). The new allowance, or why not. */
+export async function buy(what: string): Promise<{ ok: boolean; error?: string; simulated?: boolean; a?: Allowance }> {
+  try {
+    const id = await who();
+    const r = await fetch(`${CLOUD}/api/allowance`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ buy: what }), signal: AbortSignal.timeout(15_000) });
+    const j = (await r.json().catch(() => ({}))) as Allowance & { error?: string; simulated?: boolean };
+    if (!r.ok) return { ok: false, error: j.error ?? "The purchase did not go through." };
+    allowanceCache = { at: Date.now(), a: j };
+    return { ok: true, simulated: j.simulated, a: j };
+  } catch { return { ok: false, error: "Vincent's service could not be reached. Try again in a moment." }; }
 }
 
 /** What one spoken conversation used (the phone talks to Google directly, so this is the only way it reaches the books). */
