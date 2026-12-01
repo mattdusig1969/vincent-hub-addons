@@ -127,7 +127,12 @@ function stateOf(c: Control): string {
 }
 
 /** The house as the host sees it this minute, and the handles it may use to act. */
-function houseNow(h: TalkHouse): { text: string; handles: Map<string, { d: Device; c: Control }> } {
+/**
+ * THE HOUSE NOW, as the host is told it. `brief` (spoken conversations, where these words are sent again with every
+ * reply and paid for each time): devices without their state, no forecast, no recipe list. The host fetches the full
+ * picture with look_at_house when it needs it.
+ */
+function houseNow(h: TalkHouse, brief = false): { text: string; handles: Map<string, { d: Device; c: Control }> } {
   const handles = new Map<string, { d: Device; c: Control }>();
   const lines: string[] = [];
   for (const d of h.devices.filter((x) => x.status === "added")) for (const c of d.controls) {
@@ -135,21 +140,21 @@ function houseNow(h: TalkHouse): { text: string; handles: Map<string, { d: Devic
     let handle = handleOf(c.id);
     while (handles.has(handle)) handle += "x";
     handles.set(handle, { d, c });
-    lines.push(`[${handle}] ${labelOf(d, c)} (${c.kind}, in ${roomsOf(d, h.rooms)}): ${stateOf(c)}`);
+    lines.push(brief ? `[${handle}] ${labelOf(d, c)} (${c.kind}, ${roomsOf(d, h.rooms)})` : `[${handle}] ${labelOf(d, c)} (${c.kind}, in ${roomsOf(d, h.rooms)}): ${stateOf(c)}`);
   }
   const when = new Date().toLocaleString("en-US", { timeZone: h.timeZone || undefined, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
   const w = h.weather;
   const text = [
     `Home: ${h.homeName}. Now: ${when}.`,
     w ? `Weather in ${w.place} now: ${w.condition}, ${w.temperature}°${w.high !== undefined ? `, high ${w.high}°, low ${w.low}°` : ""}${w.humidity !== undefined ? `, humidity ${w.humidity}%` : ""}${w.wind !== undefined ? `, wind ${Math.round(w.wind)}` : ""}.` : "Weather: not known.",
-    ...((w?.days ?? []).length ? [`Forecast: ${w!.days!.map((d) => `${new Date(d.date).toLocaleDateString("en-US", { timeZone: h.timeZone || undefined, weekday: "long", month: "short", day: "numeric" })}: ${d.condition}, high ${Math.round(d.high)}°${d.low !== undefined ? `, low ${Math.round(d.low)}°` : ""}${d.rain !== undefined ? `, ${Math.round(d.rain)}% chance of rain` : ""}`).join("; ")}.`] : []),
+    ...((w?.days ?? []).length && !brief ? [`Forecast: ${w!.days!.map((d) => `${new Date(d.date).toLocaleDateString("en-US", { timeZone: h.timeZone || undefined, weekday: "long", month: "short", day: "numeric" })}: ${d.condition}, high ${Math.round(d.high)}°${d.low !== undefined ? `, low ${Math.round(d.low)}°` : ""}${d.rain !== undefined ? `, ${Math.round(d.rain)}% chance of rain` : ""}`).join("; ")}.`] : []),
     `Rooms: ${h.rooms.map((r) => r.name).join(", ") || "none yet"}.`,
-    "Devices (handle, name, kind, room: state):",
+    brief ? "Devices (handle, name, kind, room; call look_at_house for what each is doing now, the forecast and the household's food and recipes):" : "Devices (handle, name, kind, room: state):",
     ...(lines.length ? lines : ["(none added yet)"]),
     `Scenes that can be run: ${h.scenes.map((s) => `"${s.name}"${s.room ? ` (${h.rooms.find((r) => r.id === s.room)?.name ?? "a room"})` : " (whole home)"}${s.says?.length ? ` [the household also asks for it by saying: ${s.says.map((x) => `"${x}"`).join(" or ")}]` : ""}`).join(", ") || "none"}. When someone says a scene's name or one of its phrases, or something that plainly means the same, run that scene with run_scene rather than switching devices one by one.`,
     `Timers: ${h.timers.map((t) => { const left = (Date.parse(t.ends) - Date.now()) / 1000; return `${t.name ? `"${t.name}"` : `the ${timerWords(t.seconds)} timer`}${left > 0 ? `, ${timerWords(left)} left` : ", finished and RINGING"}`; }).join("; ") || "none running"}.`,
     `Lists: ${h.lists.map((l) => `${l.name} (${l.open} to do)`).join(", ") || "none"}.`,
-    ...(h.food ? [`THE HOUSEHOLD'S FOOD: ${h.food.asked || h.food.people || h.food.allergies.length || h.food.avoid.length ? `cooks for ${h.food.people ?? "an unknown number"}; never (allergies, held back): ${h.food.allergies.join(", ") || "none"}; would rather not have (still offered, marked): ${h.food.avoid.join(", ") || "nothing said"}; ${h.food.units === "metric" ? "metric" : "US"} measures.` : "never asked yet."} Recipes kept: ${(h.kept ?? []).slice(0, 40).map((t) => `"${t.title}" (id ${t.id}${t.minutes ? `, ${t.minutes} min` : ""}${t.site ? `, ${t.site}` : ""})`).join("; ") || "none yet"}.`] : []),
+    ...(h.food && !brief ? [`THE HOUSEHOLD'S FOOD: ${h.food.asked || h.food.people || h.food.allergies.length || h.food.avoid.length ? `cooks for ${h.food.people ?? "an unknown number"}; never (allergies, held back): ${h.food.allergies.join(", ") || "none"}; would rather not have (still offered, marked): ${h.food.avoid.join(", ") || "nothing said"}; ${h.food.units === "metric" ? "metric" : "US"} measures.` : "never asked yet."} Recipes kept: ${(h.kept ?? []).slice(0, 40).map((t) => `"${t.title}" (id ${t.id}${t.minutes ? `, ${t.minutes} min` : ""}${t.site ? `, ${t.site}` : ""})`).join("; ") || "none yet"}.`] : []),
   ].join("\n");
   return { text, handles };
 }
@@ -317,7 +322,7 @@ export class Talk {
   /** Everything the host is told before a conversation: the rules, who they are, who is asking, and the house. */
   private system(character: string, asker: TalkAsker, now: string, spoken = false): string {
     const who = CHARACTERS.find((c) => c.id === character) ?? CHARACTERS[0];
-    return `${RULES_OF_THE_HOUSE}${spoken ? "\n\nYou are SPEAKING aloud in this conversation, and being spoken to. Keep answers to a sentence or two, said the way your character would say them. Speak at a natural, brisk conversational pace, as quickly as a person chatting would: never slowly, never drawn out, no long pauses between words, whatever your character. THE HOUSE NOW was written when the conversation began: before answering anything about the state of the house later on, call look_at_house for the state this minute. find_recipes and look_up take several seconds: before calling either, say a few words that you are looking (in your own manner, a short sentence), so the person knows to wait." : ""}\n\nYOUR CHARACTER\nYou are ${MANNER[who.id] ?? MANNER.vincent}${storyFor(who.id)}\n\nWHO YOU ARE TALKING TO\n${asker.person ? `${asker.person}, on ${asker.name}.` : `Someone on ${asker.name}.`} ${asker.room ? `Their device's own room is ${asker.room}: use it when they name no room.` : "Their device has no room of its own."}${asker.deny.length ? ` The home's owner has not allowed this device to control: ${asker.deny.map((d) => RULES.find((r) => r.id === d)?.name.toLowerCase()).filter(Boolean).join(", ")}.` : ""}\n\n${HOW_THE_APP_WORKS}\n\nTHE HOUSE NOW\n${now}`;
+    return `${RULES_OF_THE_HOUSE}${spoken ? "\n\nYou are SPEAKING aloud in this conversation, and being spoken to. Keep answers to a sentence or two, said the way your character would say them. Speak at a natural, brisk conversational pace, as quickly as a person chatting would: never slowly, never drawn out, no long pauses between words, whatever your character. THE HOUSE NOW was written when the conversation began: before answering anything about the state of the house later on, call look_at_house for the state this minute. find_recipes and look_up take several seconds: before calling either, say a few words that you are looking (in your own manner, a short sentence), so the person knows to wait." : ""}\n\nYOUR CHARACTER\nYou are ${MANNER[who.id] ?? MANNER.vincent}${storyFor(who.id)}\n\nWHO YOU ARE TALKING TO\n${asker.person ? `${asker.person}, on ${asker.name}.` : `Someone on ${asker.name}.`} ${asker.room ? `Their device's own room is ${asker.room}: use it when they name no room.` : "Their device has no room of its own."}${asker.deny.length ? ` The home's owner has not allowed this device to control: ${asker.deny.map((d) => RULES.find((r) => r.id === d)?.name.toLowerCase()).filter(Boolean).join(", ")}.` : ""}\n\n${spoken ? "For \"how do I…\" questions about the Vincent app itself, call how_the_app_works and answer from it." : HOW_THE_APP_WORKS}\n\nTHE HOUSE NOW\n${now}`;
   }
 
   /**
@@ -334,7 +339,7 @@ export class Talk {
       if (!r.ok || !j.name) { console.log(`[talk] no pass: ${r.status} ${String(j?.error?.message ?? "").slice(0, 160)}`); throw new TalkRefusal("service", "Your host could not start listening just now. Try again in a moment."); }
       pass = j.name;
     } catch (e) { if (e instanceof TalkRefusal) throw e; if (e instanceof CloudLimit) throw new TalkRefusal("limit", LIMIT_WORDS); console.log(`[talk] no pass: ${(e as Error).message}`); throw new TalkRefusal("offline", "The hub could not reach the internet, so chat cannot work right now."); }
-    const { text: now } = houseNow(await this.deps.house());
+    const { text: now } = houseNow(await this.deps.house(), true);
     const said = earlier.slice(-12).map((t) => `${t.role === "you" ? "They" : "You"}: ${String(t.text).slice(0, 400)}`).join("\n");
     const ending = `\n\nWHEN TO STOP LISTENING (this is a spoken conversation; the microphone hears the whole room)
 - If the person says they are done (stop, stop listening, hang up, that's all, goodbye, never mind, or your name and "stop"), say goodbye in three words or fewer and call end_conversation.
@@ -349,7 +354,10 @@ export class Talk {
         systemInstruction: { parts: [{ text: system }] },
         tools: [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "look_at_house", description: "The state of the whole house this minute: every device, what is playing, the weather. Call before answering about the house." },
           { name: "end_conversation", description: "End this spoken conversation and stop listening. Call it after your short goodbye when the person says they are done." },
-          { name: "not_for_me", description: "What was just heard was not addressed to you. Call this instead of answering, and say nothing." }] }],
+          { name: "not_for_me", description: "What was just heard was not addressed to you. Call this instead of answering, and say nothing." },
+          { name: "how_the_app_works", description: "How the Vincent app itself works: where things are and how to do them. Call for any \"how do I…\" question about the app." }] }],
+        // Long conversations: older turns are summarised instead of being sent (and paid for) again with every reply.
+        contextWindowCompression: { triggerTokens: "12000", slidingWindow: { targetTokens: "6000" } },
         // The written words are told which language to expect: left to guess, the service now and then writes a word in another one.
         inputAudioTranscription: { languageCodes: [voice.locale] }, outputAudioTranscription: { languageCodes: [voice.locale] },
       },
@@ -361,6 +369,7 @@ export class Talk {
     if (asker.deny.includes("talk")) return { ok: false, error: "This device is not allowed to talk to the host." };
     const house = await this.deps.house(), { text, handles } = houseNow(house);
     if (name === "look_at_house") return { ok: true, house: text };
+    if (name === "how_the_app_works") return { ok: true, house: HOW_THE_APP_WORKS };
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
     return this.act(name, args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
   }
