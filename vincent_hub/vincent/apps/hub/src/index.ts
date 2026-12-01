@@ -70,7 +70,7 @@ import { speak, speakStream } from "./speak.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Recipes, RecipeRefusal, shoppingPlan } from "./recipes.ts";
-import { CloudLimit } from "./cloud.ts";
+import { CloudLimit, allowance } from "./cloud.ts";
 import { Apple } from "./apple.ts";
 import { Portraits, pictureType } from "./portraits.ts";
 import { dir as dataDir } from "./store.ts";
@@ -686,6 +686,17 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     store.setLook(key, look);
     changed();
     return json(res, 200, { ok: true });
+  }
+  // The chat window's meter: this month's conversation allowance, each device by the name the home gave it.
+  if (m === "GET" && path === "/api/allowance") {
+    const a = await allowance(new URL(req.url ?? "", "http://x").searchParams.has("fresh"));
+    if (!a) return json(res, 200, { ok: true, known: false });
+    const phones = store.phones();
+    const named = a.devices.map((d) => { const p = phones.find((x) => x.id === d.device); return { ...d, name: p ? p.name || p.person : d.device === "hub" ? "The hub" : "Another device", person: p?.person ?? "", mine: d.device === me.id }; });
+    // Devices with the same name (one removed and added again) are shown as one line.
+    const lines = new Map<string, (typeof named)[number]>();
+    for (const d of named) { const k = `${d.name}|${d.person}`, x = lines.get(k); lines.set(k, x ? { ...x, spent: x.spent + d.spent, uses: x.uses + d.uses, share: x.share + d.share, mine: x.mine || d.mine } : d); }
+    return json(res, 200, { ok: true, known: true, ...a, devices: [...lines.values()].sort((x, y) => y.spent - x.spent) });
   }
   // Talking to the host. See talk.ts.
   if (m === "POST" && path === "/api/talk/usage") {

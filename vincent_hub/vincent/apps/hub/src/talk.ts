@@ -292,6 +292,9 @@ const SAFETY = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_C
 const SAFETY_AGAIN = SAFETY.map((x) => (x.category === "HARM_CATEGORY_HARASSMENT" ? { ...x, threshold: "BLOCK_MEDIUM_AND_ABOVE" } : x));
 
 const LIMIT_WORDS = "Your host has talked as much as they can for today. They will be back tomorrow.";
+/** The month's conversation is used up: lights, timers, scenes and lists still work by asking. */
+const ALLOWANCE_WORDS = "This month's conversation is used up. Everyday requests still work: lights, timers, scenes, lists and the time. Tap the meter at the top to top up or go unlimited.";
+const limitOf = (e: CloudLimit) => e.scope === "allowance" ? new TalkRefusal("allowance", ALLOWANCE_WORDS) : new TalkRefusal("limit", LIMIT_WORDS);
 
 export class Talk {
   private deps: TalkDeps;
@@ -323,7 +326,7 @@ export class Talk {
       try {
         r = await google(`v1beta/models/${quick ? quick.model ?? QUICK_MODEL : MODEL}:generateContent`, { systemInstruction: { parts: [{ text: system }] }, contents, tools, safetySettings: again ? SAFETY_AGAIN : SAFETY, generationConfig: { temperature: 0.8, maxOutputTokens: 2000, ...(quick ? { thinkingConfig: { thinkingLevel: "low" } } : {}) } }, { kind: "talk", device: asker.id, timeout: 25_000, ...(quick ? { what: "quick" } : {}) });
       } catch (e) {
-        if (e instanceof CloudLimit) throw new TalkRefusal("limit", LIMIT_WORDS);
+        if (e instanceof CloudLimit) throw limitOf(e);
         // Too slow is not the same as offline: say which.
         if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") { console.log("[talk] the service took too long"); throw new TalkRefusal("slow", "Your host took too long to answer. Try again."); }
         console.log(`[talk] could not reach the service: ${(e as Error).message}`);
@@ -411,7 +414,7 @@ export class Talk {
       const j: any = await r.json().catch(() => ({}));
       if (!r.ok || !j.name) { console.log(`[talk] no pass: ${r.status} ${String(j?.error?.message ?? "").slice(0, 160)}`); throw new TalkRefusal("service", "Your host could not start listening just now. Try again in a moment."); }
       pass = j.name;
-    } catch (e) { if (e instanceof TalkRefusal) throw e; if (e instanceof CloudLimit) throw new TalkRefusal("limit", LIMIT_WORDS); console.log(`[talk] no pass: ${(e as Error).message}`); throw new TalkRefusal("offline", "The hub could not reach the internet, so chat cannot work right now."); }
+    } catch (e) { if (e instanceof TalkRefusal) throw e; if (e instanceof CloudLimit) throw limitOf(e); console.log(`[talk] no pass: ${(e as Error).message}`); throw new TalkRefusal("offline", "The hub could not reach the internet, so chat cannot work right now."); }
     const { text: now } = houseNow(await this.deps.house(), true);
     const said = earlier.slice(-12).map((t) => `${t.role === "you" ? "They" : "You"}: ${String(t.text).slice(0, 400)}`).join("\n");
     const ending = `\n\nWHEN TO STOP LISTENING (this is a spoken conversation; the microphone hears the whole room)

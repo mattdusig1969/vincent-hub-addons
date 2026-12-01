@@ -95,6 +95,27 @@ export async function checkIn(about: () => Promise<Record<string, unknown>>): Pr
   } catch (e) { console.log(`[cloud] check-in failed: ${(e as Error).message}`); return undefined; }
 }
 
+export interface Allowance {
+  plan: string; unlimited: boolean; allowance: number | null; spent: number; allowanceLeft: number | null; topup: number; topupLeft: number;
+  left: number | null; share: number | null; conversationsLeft: number | null; conversations: number; each: number; resets: string; runsOut: string | null;
+  devices: { device: string; spent: number; uses: number; share: number }[]; topupOffer: { price: number; usd: number }; topupsThisMonth: number;
+}
+let allowanceCache: { at: number; a: Allowance } | undefined;
+/** This home's conversation allowance this month (the chat window's meter). Read at most once a minute; undefined if unread. */
+export async function allowance(fresh = false): Promise<Allowance | undefined> {
+  if (ownKey()) return undefined;
+  if (!fresh && allowanceCache && Date.now() - allowanceCache.at < 60_000) return allowanceCache.a;
+  try {
+    const id = await who();
+    const r = await fetch(`${CLOUD}/api/allowance`, { headers: { Authorization: `Bearer ${id.hub}.${id.secret}` }, signal: AbortSignal.timeout(12_000) });
+    if (r.status === 401) me = undefined;
+    if (!r.ok) return allowanceCache?.a;
+    const a = (await r.json()) as Allowance;
+    allowanceCache = { at: Date.now(), a };
+    return a;
+  } catch (e) { console.log(`[cloud] allowance unread: ${(e as Error).message}`); return allowanceCache?.a; }
+}
+
 /** What one spoken conversation used (the phone talks to Google directly, so this is the only way it reaches the books). */
 export async function reportLive(device: string, u: { model: string; seconds: number; readings: unknown[] }): Promise<void> {
   if (ownKey()) return;
