@@ -124,7 +124,8 @@ export class Scenes {
     const all = await this.devices.all();
     const live = this.known(steps, all);
     // How each thing is now, so it can be put back.
-    const before = live.map(({ c }) => stepNow(c)).filter((s): s is ControlRequest => !!s);
+    // A TV not answering is off: putting it back means off again, not on.
+    const before = live.map(({ c }) => (!c.available && c.kind === "media" ? { id: c.id, action: "off" as const } : stepNow(c))).filter((s): s is ControlRequest => !!s);
     if (lasting?.minutes) {
       const at = Date.now() + lasting.minutes * 60_000, was = this.backs.find((b) => b.scene === lasting.scene);
       if (was) was.at = at;
@@ -154,7 +155,10 @@ export class Scenes {
       for (const d of all) {
         if (d.status !== "added") continue;
         const c = d.controls.find((x) => x.id === step.id);
-        if (c && c.available && sceneCan(c) && stepFits(step, c)) out.push({ step, c });
+        // A TV that is off often reads as not answering (an LG is "unavailable" until woken): a step that switches it on
+        // or picks its input still goes, since waking it is the step's whole point.
+        const wakes = c?.kind === "media" && (step.action === "on" || (step.action === "play" && step.item?.kind === "input"));
+        if (c && (c.available || wakes) && sceneCan(c) && stepFits(step, c)) out.push({ step, c });
       }
     }
     return out;

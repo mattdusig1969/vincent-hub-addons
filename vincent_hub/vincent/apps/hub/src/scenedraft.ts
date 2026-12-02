@@ -94,7 +94,7 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
   const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && deps.deny.includes(rule); };
 
   // Every thing a scene can set, with a short handle, and for a TV its inputs and apps.
-  const things = devices.flatMap((d) => d.controls.filter((c) => sceneCan(c) && c.available !== false).map((c) => ({ d, c })));
+  const things = devices.flatMap((d) => d.controls.filter((c) => sceneCan(c) && (c.available !== false || (c.kind === "media" && isScreen(c)))).map((c) => ({ d, c })));
   const inputs = new Map<string, string[]>();
   await Promise.all(things.filter((t) => isScreen(t.c)).map(async (t) => { inputs.set(t.c.id, await deps.inputs(t.c.id).catch(() => (t.c.kind === "media" ? t.c.inputs : []))); }));
   const can = (c: Control): string => {
