@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { google, CloudLimit } from "./cloud.ts";
-import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords } from "../../../packages/core/src/index.ts";
+import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords, occasionAt, MOMENT_WORDS } from "../../../packages/core/src/index.ts";
 
 export interface TalkTurn { role: "you" | "host"; text: string; /** Recipes shown under this answer, so "keep the first one" can be done. */ recipes?: { id: string; title: string }[] }
 export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string; /** What the household eats, and the names of the recipes it keeps. */ food?: FoodProfile; kept?: { id: string; title: string; minutes?: number; site?: string }[] }
@@ -190,6 +190,8 @@ function houseNow(h: TalkHouse, brief = false, mini = false): { text: string; ha
   const w = h.weather;
   const text = [
     `Home: ${h.homeName}. Now: ${when}.`,
+    // An occasion: the host may mention it once, warmly and in character, and does not keep bringing it up.
+    ...((o) => (o ? [`Today is ${MOMENT_WORDS[o.moment]}. You may wish the household well for it once, in your own manner, when it fits; do not keep returning to it.`] : []))(occasionAt(new Date(), h.timeZone)),
     w ? `Weather in ${w.place} now: ${w.condition}, ${w.temperature}°${w.high !== undefined ? `, high ${w.high}°, low ${w.low}°` : ""}${w.humidity !== undefined ? `, humidity ${w.humidity}%` : ""}${w.wind !== undefined ? `, wind ${Math.round(w.wind)}` : ""}.` : "Weather: not known.",
     // Brief (spoken calls): the next three days in a line, which costs far less than the web search the host does without it.
     ...((w?.days ?? []).length && brief ? [`Forecast: ${w!.days!.slice(0, 3).map((d) => `${new Date(d.date).toLocaleDateString("en-US", { timeZone: h.timeZone || undefined, weekday: "short" })} ${d.condition} ${Math.round(d.high)}°${d.rain !== undefined && d.rain >= 20 ? ` ${Math.round(d.rain)}% rain` : ""}`).join("; ")}.`] : []),
