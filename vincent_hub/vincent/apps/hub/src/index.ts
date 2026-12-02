@@ -90,7 +90,8 @@ import { guestApi, guestOwner, guestPublic, type GuestDeps } from "./guests.ts";
 import { store } from "./store.ts";
 import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
-import { cloudVersion, checkIn, reportLive } from "./cloud.ts";
+import { cloudVersion, checkIn, reportLive, remoteCall, hubName } from "./cloud.ts";
+import { Remote } from "./remote.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
 import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
@@ -227,10 +228,24 @@ const backup = process.env.SUPERVISOR_TOKEN ? new Backup(supervisor, () => myVer
 // A move that was cut short after the hub's own records arrived is finished at the next start.
 if (backup?.unfinished) setTimeout(() => backup.finish().catch((e) => console.log(`[backup] could not finish the move: ${(e as Error).message}`)), 5000);
 
+/**
+ * Control from away (remote.ts): one outgoing connection to AWS IoT. Off with VINCENT_REMOTE=0. Starts once the home is
+ * set up; until Vincent's service has it switched on it waits quietly and asks again every hour.
+ */
+const remote = new Remote({
+  dir: dataDir, call: remoteCall, hub: hubName, devices: () => devices.all(), rooms: () => store.rooms(), phones: () => store.remoteDevices(),
+  control: (r) => devices.control(r), haUp: () => ha.connected, version: () => myVersion,
+  log: (who, what, kind) => changes.add(who, what, kind), words: controlWords,
+});
+const remoteWanted = () => process.env.VINCENT_REMOTE !== "0" && store.setUp && !!store.owner;
+setInterval(() => { if (remoteWanted()) remote.start(); else remote.stop(); }, 60_000);
+setTimeout(() => { if (remoteWanted()) remote.start(); }, 45_000);
+
 // Push: one debounced "changed" to every open app.
 const streams = new Set<ServerResponse>();
 let pending: NodeJS.Timeout | undefined;
 const changed = () => {
+  remote.changed();
   if (pending) return;
   pending = setTimeout(() => { pending = undefined; for (const s of streams) s.write("event: changed\ndata: 1\n\n"); }, 150);
 };
@@ -357,6 +372,7 @@ setInterval(() => {
 }, 5000);
 
 ha.onChange = (entityId) => {
+  if (devices.shown(entityId)) remote.changed();
   if (entityId === "") { devices.invalidate(); changed(); }
   else if (devices.shown(entityId) || place.shows(entityId) || lists.shows(entityId)) changed();
 };
@@ -506,6 +522,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const roomWord = (id: string) => (id ? store.rooms().find((r) => r.id === id)?.name ?? "a room" : "the whole home");
   const deviceWord = async (id: string) => (await devices.all()).find((d) => d.id === id)?.name ?? "a device";
   if (m === "GET" && path === "/api/changes") return json(res, 200, { changes: changes.recent() });
+  // What this phone needs to reach the home from away: the home's name at Vincent's service (its key it already has).
+  if (m === "GET" && path === "/api/remote") return json(res, 200, { ...remote.status(), hub: process.env.VINCENT_REMOTE === "0" ? "" : await hubName().catch(() => ""), allowed: !me.deny.includes("remote"), device: me.id });
   if (m === "GET" && path === "/api/phones") return json(res, 200, { phones: store.phones().map((p) => ({ ...p, me: p.id === me.id })), joinPinSet: !!store.joinPin, joinPin: isUnlocked(key) ? store.joinPin : "", joinDeny: store.joinDeny });
   if (m === "POST" && path === "/api/phones/me") {
     const b = await body(req);
@@ -626,6 +644,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/erase") {
     const r = pinOk((await body(req)).pin);
     if (r !== "ok") return pinRefusal(res, r);
+    // Every phone loses control from away, and the hub's certificate is revoked, before anything else is forgotten.
+    await Promise.race([remote.reset(), new Promise((r) => setTimeout(r, 15_000))]).catch((e: Error) => console.log(`[remote] reset: ${e.message}`));
     const left = await erase(ha, media);
     unlockTimes.clear();
     json(res, 200, { ok: true, left });
@@ -896,7 +916,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const b = await body(req), at = await controlOf(String(b.id ?? ""));
     const no = at ? barred(at.c.kind) : "";
     if (no) return json(res, 403, { code: "rule", error: no });
-    await devices.control(b);
+    // The app names each press. Tried at home and then again from away (it could not tell whether the first arrived), it runs once.
+    const cmdId = typeof b.commandId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(b.commandId) ? b.commandId : "";
+    if (cmdId && !remote.ledger.claim(me.id, cmdId)) return json(res, 200, { ok: true, repeat: true });
+    try { await devices.control(b); } catch (e) { if (cmdId) remote.ledger.finish(me.id, cmdId, "failed"); throw e; }
+    if (cmdId) remote.ledger.finish(me.id, cmdId, "local");
     if (at?.c.kind === "media") nowPlaying.note(me.id, at.c.id); // a press on its remote counts: that is how a TV box is used
     // A press on the remote is not written down: a film takes a hundred of them.
     if (at && b.action !== "key") say(controlWords(at.c.name === at.d.name || at.d.controls.length === 1 ? at.d.name : `${at.d.name} ${at.c.name}`, at.c.kind, String(b.action), b.value, (b.zone ? (at.c.kind === "alarm" ? at.c.zones?.find((z) => z.id === b.zone)?.name : undefined) : undefined) ?? CLIMATE_MODES.find((x) => x.id === b.mode)?.name ?? b.mode), ruleFor(at.c.kind) ?? "settings");

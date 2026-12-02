@@ -36,7 +36,8 @@ export class Mqtt {
   private pingSent = 0;
   private closed = false;
 
-  constructor(private o: MqttOptions) {}
+  private o: MqttOptions;
+  constructor(o: MqttOptions) { this.o = o; }
 
   /** Resolves once the broker has accepted the connection. */
   connect(): Promise<void> {
