@@ -107,6 +107,15 @@ export type Control =
       doing?: string;
     })
   | (ControlBase & { kind: "lock"; locked: boolean; /** The lock says it is stuck part way (a bolt that met the frame). */ jammed?: boolean })
+  | (ControlBase & {
+      kind: "alarm";
+      /** off · home (Stay: doors and windows watched, people inside) · away · night · arming (the exit delay) · pending (the entry delay: someone came in) · triggered (sounding). */
+      state: "off" | "home" | "away" | "night" | "arming" | "pending" | "triggered";
+      /** The ways it can be set, in our words. */
+      modes: ("home" | "away" | "night")[];
+      /** True when the panel wants its code to be turned off (and `armCode` to be set). */
+      needsCode?: boolean; armCode?: boolean;
+    })
   | (ControlBase & { kind: "cover"; open: boolean; /** A way into the house (a garage door, a door, a gate), as against a shade or a blind. */ door?: boolean })
   | (ControlBase & {
       kind: "camera";
@@ -123,6 +132,7 @@ export type Action =
   | "play" | "pause" | "volume" | "louder" | "quieter" | "mute" | "next" | "previous"
   | "target" | "low" | "high" | "mode"
   | "lock" | "unlock"
+  | "arm" | "disarm"
   | "open" | "close"
   | "key";
 
@@ -140,8 +150,10 @@ export interface ControlRequest {
   id: string; action: Action; value?: number;
   /** For "key": which key of the remote was pressed. */
   key?: string;
-  /** For a thermostat's "mode": the mode to switch to. */
+  /** For a thermostat's "mode": the mode to switch to. For an alarm's "arm": home, away or night. */
   mode?: string;
+  /** For an alarm that asks for one: its code. Never kept. */
+  code?: string;
   /** For a light: the colour (0xRRGGBB) or the white (kelvin) to show. With "color" / "white", or along with "brightness". */
   rgb?: number; kelvin?: number;
   /** For a speaker in a scene: what "play" starts. `value` is then the volume. */
@@ -323,6 +335,8 @@ export interface Brand {
   tips: string;
   /** "matter" when a Matter code is another way to add this brand. */
   also?: string;
+  /** Other words it is looked for by (the companies that sell it, the service behind it), for the search. */
+  aka?: string;
   /** Where to find this maker's Matter code, one short step per line. */
   guide?: string[];
   /** Which of the maker's devices this works for, in a sentence. */
@@ -493,6 +507,7 @@ export const RULES = [
   { id: "media", name: "Music and TV", kinds: ["media"] },
   { id: "climate", name: "Thermostats", kinds: ["climate"] },
   { id: "locks", name: "Locks", kinds: ["lock"] },
+  { id: "alarm", name: "The alarm", kinds: ["alarm"] },
   { id: "doors", name: "Garage doors and shades", kinds: ["cover"] },
   { id: "announce", name: "Announcements to other rooms", kinds: [] },
   { id: "call", name: "Video calls between rooms", kinds: [] },
@@ -502,7 +517,7 @@ export type RuleId = (typeof RULES)[number]["id"];
 export const ruleFor = (kind: string): RuleId | undefined => RULES.find((r) => (r.kinds as readonly string[]).includes(kind))?.id;
 /** The kinds of line in the home's activity log, for filtering it. */
 export const LOG_KINDS = [
-  { id: "settings", name: "Settings" }, { id: "locks", name: "Locks" }, { id: "doors", name: "Doors" }, { id: "lights", name: "Lights" },
+  { id: "settings", name: "Settings" }, { id: "locks", name: "Locks" }, { id: "alarm", name: "Alarm" }, { id: "doors", name: "Doors" }, { id: "lights", name: "Lights" },
   { id: "climate", name: "Climate" }, { id: "media", name: "Music and TV" }, { id: "scenes", name: "Scenes" },
 ] as const;
 export type LogKind = (typeof LOG_KINDS)[number]["id"];
@@ -513,6 +528,8 @@ export function controlWords(name: string, kind: string, action: string, value?:
     case "off": return `Turned off ${name}`;
     case "lock": return `Locked ${name}`;
     case "unlock": return `Unlocked ${name}`;
+    case "arm": return `Set ${name} to ${mode === "away" ? "Away" : mode === "night" ? "Night" : "Stay"}`;
+    case "disarm": return `Turned off ${name}`;
     case "open": return `Opened ${name}`;
     case "close": return `Closed ${name}`;
     case "target": return `Set ${name} to ${value}°`;

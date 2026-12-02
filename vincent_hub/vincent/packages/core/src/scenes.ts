@@ -123,11 +123,11 @@ export interface SceneWhen {
   days: number[];
 }
 /** What a watched thing does to set a scene off. */
-export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding";
-const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung" };
+export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding" | "sounding" | "armed" | "disarmed";
+const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung", sounding: "goes off", armed: "is set", disarmed: "is turned off" };
 export const triggerWords = (to: TriggerTo): string => TRIGGER_WORDS[to] ?? "";
 /** Whether a thing can be waited on to STAY a way for a while (a door left open), not only to become it. */
-export const canHold = (to: TriggerTo): boolean => to !== "motion" && to !== "ding";
+export const canHold = (to: TriggerTo): boolean => to !== "motion" && to !== "ding" && to !== "sounding";
 /** The choices for "has stayed that way for…", and for "turn it back after…", in minutes. */
 export const HOLD_MINUTES = [5, 10, 15, 30, 60];
 export const LAST_MINUTES = [5, 10, 15, 30, 60, 120];
@@ -150,6 +150,7 @@ export function triggerChoices(c: Control): TriggerTo[] {
   switch (c.kind) {
     case "cover": return ["open", "closed"];
     case "lock": return ["unlocked", "locked"];
+    case "alarm": return ["sounding", "armed", "disarmed"];
     case "light": case "switch": return ["on", "off"];
     case "camera": return ["motion", "ding"];
     default: return [];
@@ -160,6 +161,7 @@ export function triggerState(c: Control): string {
   switch (c.kind) {
     case "cover": return c.open ? "open" : "closed";
     case "lock": return c.locked ? "locked" : "unlocked";
+    case "alarm": return c.state === "triggered" ? "sounding" : c.state === "off" ? "disarmed" : "armed";
     case "light": case "switch": return c.on ? "on" : "off";
     case "camera": return c.event ? `${c.event.kind}@${c.event.at}` : "";
     default: return "";

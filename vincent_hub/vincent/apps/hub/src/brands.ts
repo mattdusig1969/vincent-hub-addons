@@ -17,6 +17,9 @@ type Told = Omit<Brand, "fit" | "needs" | "models">;
 interface Entry extends Told { driver?: string }
 
 const B = (id: string, name: string, category: Told["category"], how: Told["how"], driver: string | undefined, tips: string, also?: string): Entry => ({ id, name, category, how, driver, tips, also });
+/** Other names a brand is looked for by: the companies that sell it, the service behind it. */
+const K = (b: Entry, aka: string): Entry => ({ ...b, aka });
+const ALARM_SIGNIN = "Have your Alarm.com username and password ready (the ones for the Alarm.com app, or your security company's app if it says powered by Alarm.com), and your phone: Alarm.com sends a code by text or email. Not sure? Sign in at alarm.com first: if that works, this will. Limited by manufacturer: Alarm.com works through its own service, so it needs the internet.";
 /** A brand added with a Matter code: which of its devices that works for, and where the maker keeps the code. */
 const M = (b: Entry, works: string, guide: string[]): Entry => ({ ...b, works, guide });
 
@@ -126,6 +129,15 @@ export const BRANDS: Entry[] = [
   B("schlage", "Schlage", "security", "steps", "schlage", "You will be asked for your Schlage Home sign-in."),
   B("yale", "Yale and August", "security", "link", "yale", "Yale and August need an account link on their website."),
   B("arlo", "Arlo", "security", "none", undefined, "Arlo cameras work only through the Arlo app and account. Limited by manufacturer."),
+  // Alarms. Most installed by a security company run through Alarm.com, whatever the panel's make (Qolsys, 2GIG, Honeywell, DSC).
+  K(B("alarmcom", "Alarm.com", "security", "steps", "alarmdotcom", ALARM_SIGNIN), "alarm.com alarmcom alarm security system panel qolsys 2gig powered by"),
+  K(B("adt", "ADT", "security", "steps", "alarmdotcom", `For ADT Control (the ADT Control app). ${ALARM_SIGNIN} ADT Pulse and ADT+ cannot be added yet.`), "adt control alarm"),
+  K(B("brinks", "Brinks Home", "security", "steps", "alarmdotcom", ALARM_SIGNIN), "brinks home security monitronics alarm"),
+  K(B("frontpoint", "Frontpoint", "security", "steps", "alarmdotcom", ALARM_SIGNIN), "frontpoint alarm"),
+  K(B("security_company", "Other security company", "security", "steps", "alarmdotcom", `For an alarm put in by a security company whose app says powered by Alarm.com, or that you sign in to at alarm.com: many local companies work this way. ${ALARM_SIGNIN}`), "security company alarm local dealer monitoring csi guardian vector"),
+  K(B("totalconnect", "Honeywell Total Connect (Resideo)", "security", "steps", "totalconnect", "For alarms you use in the Total Connect 2.0 app. You will be asked for your Total Connect username and password, then each panel's user code. Limited by manufacturer: it works through Resideo's service, so it needs the internet."), "honeywell resideo total connect alarm"),
+  K(B("abode", "abode", "security", "steps", "abode", "You will be asked for your abode email and password, and the code from your authenticator app if you use one. Limited by manufacturer: it works through abode's service, so it needs the internet."), "abode alarm"),
+  K(B("vivint", "Vivint", "security", "none", undefined, "Vivint alarms work only in the Vivint app. Limited by manufacturer."), "vivint alarm"),
   B("simplisafe", "SimpliSafe", "security", "link", "simplisafe", "SimpliSafe cannot be added from Vincent today. Keep using the SimpliSafe app for now."),
   // By code
   M(B("from_apple", "Already in Apple Home", "other", "matter", undefined, "A device you already use in Apple Home can be shared with Vincent, and keeps working in Apple Home too.", "matter"),
@@ -224,6 +236,14 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
   yale: ["Needs an account link on Yale's website", "no", "Yale and August need an account link on their website, which Vincent does not offer yet. Yale's Matter locks use Thread, which this hub does not have; they can only be added if another maker's Thread device in the home (a Google Nest Hub, Apple TV or HomePod) shares the lock on."],
   arlo: ["Works only in the Arlo app", "no", "Arlo cameras work only in the Arlo app. Arlo has no Matter support and no link for hubs like this one."],
   simplisafe: ["Needs an account link on SimpliSafe's website", "no", "Keep using the SimpliSafe app for now."],
+  alarmcom: ["Requires your Alarm.com username and password, and a code Alarm.com sends you", "yes", "Any alarm you can see in the Alarm.com app or at alarm.com, whatever make the panel is (Qolsys, 2GIG, Honeywell, DSC and others): arming, its door and window sensors and motion detectors."],
+  adt: ["Requires your ADT Control username and password, and a code sent to you", "some", "ADT Control (the ADT Control app), which runs through Alarm.com. ADT Pulse and ADT+ (the newer ADT app with Google) cannot be added yet.", "If you use ADT Pulse or the ADT+ app, keep using that app for now."],
+  brinks: ["Requires your Brinks Home username and password, and a code sent to you", "yes", "Brinks Home alarms, which run through Alarm.com."],
+  frontpoint: ["Requires your Frontpoint username and password, and a code sent to you", "yes", "Frontpoint alarms, which run through Alarm.com."],
+  security_company: ["Requires your Alarm.com username and password, and a code sent to you", "some", "Alarms run through Alarm.com: your company's app says powered by Alarm.com, or you can sign in at alarm.com with your details. Other systems cannot be added this way.", "Not sure? Ask your security company whether they use Alarm.com, or try signing in at alarm.com."],
+  totalconnect: ["Requires your Total Connect username and password, and the alarm's user code"],
+  abode: ["Requires your abode email and password"],
+  vivint: ["Works only in the Vivint app", "no", "Vivint gives other apps no way in. Keep using the Vivint app."],
   from_apple: ["Requires a code from the Apple Home app"],
   from_google: ["Requires a code from the Google Home app"],
   from_alexa: ["Requires a code from the Alexa app"],

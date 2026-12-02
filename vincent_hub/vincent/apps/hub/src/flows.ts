@@ -41,6 +41,13 @@ const PLAINER: Record<string, Record<string, { label: string; help: string; requ
     username: { label: "Stream username", help: "Shown beside the address in the camera's app. Not your account email. If the app shows one, type it here." },
     password: { label: "Stream password", help: "Shown beside the address in the camera's app. If the app shows one, type it here." },
   },
+  alarmdotcom: {
+    username: { label: "Alarm.com username", help: "What you sign in to the Alarm.com app (or your security company's app) with. Often an email address." },
+    password: { label: "Alarm.com password", help: "Sent encrypted, straight to Alarm.com." },
+    otp_method: { label: "Where to send your code", help: "Alarm.com sends a one-time code to check it is you." },
+    otp: { label: "The code Alarm.com sent you", help: "Type the code from the text or email, or from your authenticator app if you chose that." },
+    resend_code: { label: "Send me another code", help: "Turn this on and continue if the code has not arrived." },
+  },
   alexa_devices: {
     username: { label: "Amazon email", help: "The email you sign in to Amazon with." },
     password: { label: "Amazon password", help: "Sent encrypted, straight to Amazon." },
@@ -58,6 +65,12 @@ const HOST_STILL: Record<string, { none: string; wrong: string }> = {
 };
 /** A maker's reasons in our words where the general ones mislead: by driver. */
 const WHY_FOR: Record<string, Record<string, string>> = {
+  alarmdotcom: {
+    invalid_auth: "Alarm.com did not accept that username and password. Check them by signing in to the Alarm.com app (or your security company's app), then try again.",
+    invalid_otp: "That code was not accepted. Codes run out after a few minutes: ask for another and type the newest one.",
+    must_enable_2fa: "Alarm.com asks for two-step sign-in to be switched on first. Sign in at alarm.com, open your profile, then Login information, switch on two-step verification, then try again here.",
+    cannot_connect: "The hub could not reach Alarm.com. Check the hub's internet connection and try again.",
+  },
   webostv: { cannot_connect: "The TV did not answer. Check it is on and connected to your home network (on the TV: Settings, then Network), then tap Continue.", error_pairing: "The TV did not get a yes. Tap Continue, then choose Yes on the TV with its remote." },
 };
 const TUYA_WHY: Record<string, string> = {
@@ -66,6 +79,12 @@ const TUYA_WHY: Record<string, string> = {
 };
 /** Where a maker's own words for a whole step leave people guessing, ours: by driver, then by the step. */
 const STEPS: Record<string, Record<string, { title: string; text: string; picture?: string }>> = {
+  alarmdotcom: {
+    user: { title: "Sign in to Alarm.com", text: "Use the username and password from the Alarm.com app, or from your security company's app if it says \"powered by Alarm.com\"." },
+    otp_select_method: { title: "Check it is you", text: "Alarm.com sends a one-time code. Choose where it should go." },
+    otp_submit: { title: "Type the code", text: "Alarm.com has sent a code. Type it here; if it has not come, switch on Send me another code and continue." },
+    otp_app_submit: { title: "Code from your authenticator app", text: "Open the authenticator app linked to your Alarm.com account and type the code it shows now." },
+  },
   webostv: { pairing: { title: "Say yes on the TV", text: "Tap Continue, then look at the TV. It asks whether Vincent may connect: choose Yes with the TV's remote. Nothing to type." } },
   tuya: {
     user: { title: "Your Tuya or Smart Life account", text: "Vincent uses the account you already have, with everything already set up in it. Open the Smart Life or Tuya Smart app on your phone and tap Me at the bottom right. Tap the settings button at the top right, then Account and Security. Your User Code is at the bottom of that page." },
@@ -88,7 +107,7 @@ interface Open { domain: string; rooms: string[]; fields: StepField[]; menu: boo
 /** Something a brand needs on the hub before its sign-in can start (Echo: a part fetched once). */
 export interface Preparer { has(): Promise<boolean>; prepare(): void; state: string; message: string }
 const AMAZONS = [["amazon.com", "United States"], ["amazon.ca", "Canada"], ["amazon.co.uk", "United Kingdom"], ["amazon.de", "Germany"], ["amazon.fr", "France"], ["amazon.it", "Italy"], ["amazon.es", "Spain"], ["amazon.com.au", "Australia"], ["amazon.co.jp", "Japan"], ["amazon.in", "India"], ["amazon.com.mx", "Mexico"], ["amazon.com.br", "Brazil"], ["amazon.nl", "Netherlands"]];
-const GETTING_READY = "Getting your hub ready for Echo speakers. This happens once and takes about two minutes. Keep this open.";
+const GETTING_READY = (what: string) => `Getting your hub ready for ${what}. This happens once and takes about two minutes. Keep this open.`;
 
 export class Flows {
   private ha: HA;
@@ -139,7 +158,7 @@ export class Flows {
       prep.prepare();
       const id = `prepare${Math.random().toString(36).slice(2, 12)}`;
       this.open.set(id, { domain: b.driver, rooms, fields: [], menu: false, tips: b.tips, name: b.name, prepare: true, hassUrl });
-      const step: Step = { kind: "wait", flow: id, title: b.name, text: GETTING_READY, doing: "Installing…", fields: [] };
+      const step: Step = { kind: "wait", flow: id, title: b.name, text: GETTING_READY(b.driver === "alexa_media" ? "Echo speakers" : b.name), doing: "Installing…", fields: [] };
       this.last.set(id, step);
       return step;
     }
@@ -303,7 +322,7 @@ export class Flows {
       }
       case "abort": {
         const reason = String(r.reason ?? "unknown");
-        const why = plain(WHY[reason] ?? say(`abort.${reason}`) ?? titled(reason), r.description_placeholders);
+        const why = plain(WHY_FOR[domain]?.[reason] ?? WHY[reason] ?? say(`abort.${reason}`) ?? titled(reason), r.description_placeholders);
         // An Apple Home code only works on a device that is in nobody's Apple Home: say so plainly, and what to do.
         if (domain === "homekit_controller" && reason === "no_devices") return end(stopped("The hub could not find this device waiting to be paired. First check that it has been set up in its maker's own app (that is what puts it on your Wi-Fi), and that it is plugged in and has had a minute to come back: a device that is new out of the box, or unplugged to read its code, cannot be found. If it is on, it is already paired somewhere else, most likely Apple Home (or another home hub), and a device with an Apple Home code can only be paired in one place at a time: open the Home app on an iPhone, remove the device there (it stays in its maker's own app), then scan its code here again."));
         const sentence = /[.!?]$/.test(why) ? why : `${why}.`;

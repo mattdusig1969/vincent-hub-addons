@@ -78,6 +78,7 @@ import { Portraits, pictureType } from "./portraits.ts";
 import { dir as dataDir } from "./store.ts";
 import { Flows } from "./flows.ts";
 import { Echo, ECHO_DRIVER } from "./echo.ts";
+import { AlarmCom, ALARMCOM_DRIVER } from "./alarmcom.ts";
 import { brandList } from "./brands.ts";
 import { Network } from "./network.ts";
 import { erase, erasePreview, report } from "./upkeep.ts";
@@ -157,6 +158,7 @@ devices.makerAt = (ip) => network.makerAt(ip);
 // Echo speakers need a part the hub fetches once; and Amazon's sign-in page is shown from Home Assistant's own address.
 const echo = new Echo(ha, (method, path, data, timeout) => supervisor(method, path, timeout ?? 60_000, data));
 flows.preparers[ECHO_DRIVER] = echo;
+flows.preparers[ALARMCOM_DRIVER] = new AlarmCom(ha, (method, path, data, timeout) => supervisor(method, path, timeout ?? 60_000, data));
 // Amazon's sign-in page is asked for at the hub's own address (see `amazon` below), the one this phone already reaches it by.
 flows.haUrl = async (host) => `http://${host}`;
 flows.hostsFor = async (driver) => (driver === "webostv" ? network.lgTvs() : []);

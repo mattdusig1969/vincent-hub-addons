@@ -19,6 +19,7 @@ const MODE_OURS: Record<string, string> = { heat: "heat", cool: "cool", heat_coo
 const KIND: Record<string, { kind: Control["kind"]; category: Category; rank: number }> = {
   camera: { kind: "camera", category: "security", rank: 1 },
   lock: { kind: "lock", category: "security", rank: 1 },
+  alarm_control_panel: { kind: "alarm", category: "security", rank: 0 },
   climate: { kind: "climate", category: "climate", rank: 2 },
   media_player: { kind: "media", category: "media", rank: 3 },
   light: { kind: "light", category: "lights", rank: 4 },
@@ -31,7 +32,7 @@ const KIND: Record<string, { kind: Control["kind"]; category: Category; rank: nu
 const BY_INTEGRATION: Record<string, Category> = {
   hue: "lights", wled: "lights", lifx: "lights", tplink: "lights", govee_light_local: "lights", nanoleaf: "lights", yeelight: "lights", lutron_caseta: "lights",
   sonos: "media", apple_tv: "media", cast: "media", webostv: "media", samsungtv: "media", roku: "media", androidtv_remote: "media", heos: "media", denonavr: "media", bluesound: "media", yamaha_musiccast: "media",
-  ring: "security", unifiprotect: "security", onvif: "security", reolink: "security", august: "security", yale: "security", schlage: "security", axis: "security", doorbird: "security",
+  ring: "security", unifiprotect: "security", onvif: "security", reolink: "security", august: "security", yale: "security", schlage: "security", axis: "security", doorbird: "security", alarmdotcom: "security", totalconnect: "security", abode: "security",
   nest: "climate", ecobee: "climate", homekit_controller: "other", tado: "climate", sensibo: "climate",
 };
 
@@ -462,6 +463,19 @@ export class Devices {
         for (const ms of [2000, 4000, 7000, 11000, 16000, 25000, 35000, 45000, 55000, 70000, 85000, 100000]) setTimeout(look(ms), ms);
         break;
       }
+      case "arm": case "disarm": {
+        if (domain !== "alarm_control_panel") throw new Error("unknown action");
+        const a = this.ha.states.get(entityId)?.attributes ?? {};
+        const code = typeof req.code === "string" && /^[0-9A-Za-z]{1,12}$/.test(req.code) ? { code: req.code } : {};
+        if (a.code_format && !code.code && (req.action === "disarm" || a.code_arm_required)) throw new Error("The alarm asks for its code.");
+        const svc = req.action === "disarm" ? "alarm_disarm" : ({ home: "alarm_arm_home", away: "alarm_arm_away", night: "alarm_arm_night" } as Record<string, string>)[String(req.mode ?? "")];
+        if (!svc) throw new Error("The alarm does not have that setting.");
+        // Written down with the mode, never the code. Its maker's service can take a while to say it changed: asked again for a minute.
+        console.log(`[alarm] ${req.action}${req.mode ? ` ${req.mode}` : ""} ${entityId} (was ${this.ha.states.get(entityId)?.state ?? "?"})`);
+        await call(svc, code);
+        for (const ms of [3000, 8000, 15000, 30000, 60000]) setTimeout(() => this.ha.service("homeassistant", "update_entity", entityId).catch(() => {}), ms);
+        break;
+      }
       case "key": {
         const word = REMOTE_WORDS[ref.integration]?.[String(req.key ?? "")];
         if (!ref.remote || !word) throw new Error("unknown action");
@@ -625,6 +639,14 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       };
     }
     case "lock": return { ...base, kind: "lock", locked: s?.state === "locked", ...(s?.state === "jammed" ? { jammed: true } : {}) };
+    case "alarm": {
+      // Home Assistant's features: 1 = Stay (armed home), 2 = Away, 4 = Night. A vacation or bypass setting reads as Away / Stay.
+      const f = Number(a.supported_features ?? 0);
+      const modes = ([[1, "home"], [2, "away"], [4, "night"]] as const).filter(([b]) => (f & b) === b).map(([, m]) => m);
+      const st = String(s?.state ?? "");
+      const state = ({ disarmed: "off", armed_home: "home", armed_away: "away", armed_night: "night", armed_vacation: "away", armed_custom_bypass: "home", arming: "arming", disarming: "arming", pending: "pending", triggered: "triggered" } as Record<string, Extract<Control, { kind: "alarm" }>["state"]>)[st] ?? "off";
+      return { ...base, kind: "alarm", state, modes: modes.length ? [...modes] : ["home", "away"], ...(a.code_format ? { needsCode: true, ...(a.code_arm_required ? { armCode: true } : {}) } : {}) };
+    }
     case "cover": return { ...base, kind: "cover", open: s?.state !== "closed", door: ["garage", "door", "gate"].includes(String(a.device_class ?? "")) };
     // Feature 2 = it can stream. A sleeping battery camera says "idle", never "unavailable".
     case "camera": return { ...base, kind: "camera", still: `/api/cameras/${id}/still`, live: (Number(a.supported_features ?? 0) & 2) === 2 };
