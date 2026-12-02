@@ -131,6 +131,8 @@ const AMAZON_PICKS: { label: string; picks: string[] }[] = [
   { label: "Moods", picks: ["Dinner party music", "Relaxing music", "Jazz for a quiet evening", "Classical for focus", "Feel-good music", "Workout music"] },
   { label: "For the house", picks: ["Music for cooking", "Sunday morning music", "Kids' music", "Acoustic favorites", "Soul classics", "Yacht rock"] },
 ];
+/** Each pick's cover, drawn once and kept in the app itself (tools/make-amazon-covers.mjs): Amazon gives these none. */
+const amazonCover = (name: string) => `/covers/amazon/${name.toLowerCase().replace(/'/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.jpg`;
 /** What to ask an Echo's Spotify for, from something chosen in the Spotify catalogue. */
 function spotifyAsk(id: string, title: string, subtitle = ""): string {
   const first = subtitle.split(" · ")[0]?.trim() ?? "";
@@ -202,7 +204,7 @@ export class Media {
       out.siriusxm = true;
       out.radio = true;
       out.spotify = !!(await this.devices.anyHost("sonos").catch(() => undefined)); // the Spotify catalogue is read through a Sonos
-      out.amazon = AMAZON_PICKS.map((g) => ({ label: g.label, items: g.picks.map((name): MediaItem => ({ kind: "amazon", id: name, title: name, subtitle: "Amazon Music" })) }));
+      out.amazon = AMAZON_PICKS.map((g) => ({ label: g.label, items: g.picks.map((name): MediaItem => ({ kind: "amazon", id: name, title: name, subtitle: "Amazon Music", art: amazonCover(name) })) }));
     } else {
       const { logos, waiting } = await appLogos(list).catch(() => ({ logos: {} as Record<string, string>, waiting: 0 }));
       out.inputs = list.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
