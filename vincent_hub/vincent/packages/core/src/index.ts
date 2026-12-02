@@ -151,7 +151,8 @@ export interface ControlRequest {
 /** Something a speaker can be asked to play. */
 export interface MediaItem {
   /** amazon = something Amazon Music is asked for by name (an Echo plays what it is told, it has no catalogue to browse). */
-  kind: "favourite" | "playlist" | "radio" | "input" | "sxm" | "spotify" | "amazon";
+  /** music = something from Music Assistant (its services, its library, its radio and podcasts). */
+  kind: "favourite" | "playlist" | "radio" | "input" | "sxm" | "spotify" | "amazon" | "music";
   id: string;
   title: string;
   subtitle?: string;
@@ -190,7 +191,12 @@ export interface MediaSources {
   spotify: boolean;
   /** For an Echo: things to ask Amazon Music for, by name. Anything else can be typed. */
   amazon?: MediaGroup[];
+  /** True when Music Assistant can play here: the music services the owner added to it. */
+  music?: boolean;
 }
+
+/** Music Assistant on this hub. `setup` = its own page, where music services are added; `empty` = none added yet. */
+export interface MusicStatus { ready: boolean; empty: boolean; setup: string }
 
 /** The weather at the home. `condition` is a plain word: sunny, cloudy, partlycloudy, rainy, snowy, fog, clear-night… */
 export interface Weather {

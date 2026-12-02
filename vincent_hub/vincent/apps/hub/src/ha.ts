@@ -50,6 +50,8 @@ export class HA {
   onChange: (entityId: string) => void = () => {};
 
   private t = target();
+  /** Home Assistant's web address as this hub reaches it. */
+  get url(): string { return this.t.rest.replace(/\/api$/, ""); }
   private ws?: WebSocket;
   private nextId = 1;
   private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();

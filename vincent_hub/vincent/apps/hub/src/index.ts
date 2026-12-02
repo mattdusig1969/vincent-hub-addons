@@ -25,6 +25,8 @@
  *   POST /api/media/:id/play         {kind, id} play one of them
  *   POST /api/media/:id/group        {members} the players that play together with this one
  *   GET  /api/media/:id/siriusxm     the SiriusXM channel guide
+ *   GET  /api/media/:id/music?id=    Music Assistant's menu for this speaker; /musicsearch?q= its search
+ *   GET  /api/music                  Music Assistant on this hub: set up, any music added yet, where to add services
  *   GET  /api/spotify                is Spotify connected; POST /api/spotify/link starts the one-time sign-in
  *   GET  /api/spotify/browse?id=     Spotify's own lists; /api/spotify/search?q=
  *   GET  /api/radio?q=|tag=          internet radio stations
@@ -874,11 +876,17 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (at && b.action !== "key") say(controlWords(at.c.name === at.d.name || at.d.controls.length === 1 ? at.d.name : `${at.d.name} ${at.c.name}`, at.c.kind, String(b.action), b.value, CLIMATE_MODES.find((x) => x.id === b.mode)?.name ?? b.mode), ruleFor(at.c.kind) ?? "settings");
     return json(res, 200, { ok: true });
   }
-  const med = /^\/api\/media\/([^/]+)\/(sources|play|siriusxm|group)$/.exec(path);
+  if (m === "GET" && path === "/api/music") return json(res, 200, await media.music.status());
+  const med = /^\/api\/media\/([^/]+)\/(sources|play|siriusxm|group|music|musicsearch)$/.exec(path);
   if (med && m === "POST" && barred("media")) return json(res, 403, { code: "rule", error: barred("media") });
   if (med && m === "POST" && med[2] === "group") { await media.group(med[1], (await body(req)).members); return json(res, 200, { ok: true }); }
   if (med && m === "GET" && med[2] === "siriusxm") return json(res, 200, { groups: await media.siriusxm(med[1]) });
   if (med && m === "GET" && med[2] === "sources") return json(res, 200, await media.sources(med[1]));
+  if (med && m === "GET" && med[2] === "music") return json(res, 200, { items: await media.musicBrowse(med[1], (new URL(req.url ?? "/", "http://hub").searchParams.get("id") ?? "").slice(0, 500)) });
+  if (med && m === "GET" && med[2] === "musicsearch") {
+    const q = (new URL(req.url ?? "/", "http://hub").searchParams.get("q") ?? "").trim().slice(0, 80);
+    return json(res, 200, { groups: q.length < 2 ? [] : await media.musicSearch(med[1], q) });
+  }
   if (med && m === "POST" && med[2] === "play") { const b = await body(req); await media.play(med[1], b); nowPlaying.note(me.id, med[1]); const at = await controlOf(med[1]); say(`Played ${String(b.title ?? "something").slice(0, 60)} on ${at?.d.name ?? "a speaker"}`, "media"); return json(res, 200, { ok: true }); }
   // Timers: set by asking the host, or here; stopped from any screen.
   if (m === "POST" && path === "/api/timers") {

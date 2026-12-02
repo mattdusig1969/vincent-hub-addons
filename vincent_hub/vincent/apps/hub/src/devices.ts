@@ -8,6 +8,7 @@
 import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
 import { learnTv, tvAnswers, tvElsewhere, wakeTv } from "./tvpower.ts";
+import { MUSIC } from "./music.ts";
 import type { AddResult, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
@@ -56,7 +57,7 @@ const REMOTE_WORDS: Record<string, Record<string, string>> = {
 interface Snapshot {
   devices: Device[];
   /** control id -> entity id + the device that owns it */
-  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string }>;
+  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string }>;
   /** entity id -> control id, for naming the other players in a group */
   byEntity: Map<string, string>;
   /** device id -> waiting flow */
@@ -123,8 +124,30 @@ export class Devices {
     const twinOf = (integration: string, model: string, name: string) => (integration === "alexa_media" && /sonos/i.test(`${model} ${name}`) ? "Sonos" : undefined);
     this.entriesOf.clear();
 
+    // Music Assistant gives every speaker it reaches a second device of its own. When Vincent already knows that speaker
+    // (the same Sonos speaker id, or the same network address for AirPlay), the copy is folded into it: shown once,
+    // and the copy is how music services reach it. A speaker only Music Assistant reaches is a device of its own.
+    const maTwin = new Map<string, string>(); // the speaker's entity -> Music Assistant's entity for it
+    const maFolded = new Set<string>();
+    const maEntries = new Set(entries.filter((e: any) => e.domain === MUSIC).map((e: any) => e.entry_id));
+    const players = (devId: string) => ents.filter((e: any) => e.device_id === devId && !e.disabled_by && String(e.entity_id).startsWith("media_player."));
     for (const d of devs) {
-      if (d.entry_type === "service" || d.disabled_by) continue;
+      if (!(d.config_entries as string[]).some((id) => maEntries.has(id))) continue;
+      const pid = String(((d.identifiers ?? []) as [string, string][]).find((i) => i[0] === MUSIC)?.[1] ?? "");
+      const mine = players(d.id).find((e: any) => e.platform === MUSIC);
+      if (!pid || !mine) continue;
+      const plain = (x: string) => x.replace(/[^0-9a-z]/gi, "").toLowerCase();
+      let twin = ents.find((e: any) => e.platform !== MUSIC && !e.disabled_by && String(e.entity_id).startsWith("media_player.") && plain(String(e.unique_id)) === plain(pid));
+      const mac = /^ap([0-9a-f]{12})$/i.exec(pid)?.[1]?.toLowerCase();
+      if (!twin && mac) {
+        const other = devs.find((x: any) => x.id !== d.id && ((x.connections ?? []) as [string, string][]).some((c) => c[0] === "mac" && plain(c[1]) === mac));
+        if (other) twin = players(other.id).find((e: any) => e.platform !== MUSIC);
+      }
+      if (twin) { maTwin.set(twin.entity_id, mine.entity_id); maFolded.add(d.id); }
+    }
+
+    for (const d of devs) {
+      if (d.entry_type === "service" || d.disabled_by || maFolded.has(d.id)) continue;
       const integration = (d.config_entries as string[]).map((id) => entryDomain.get(id)).find(Boolean) ?? "";
       const mine = ents.filter((e: any) => e.device_id === d.id && !e.disabled_by && !e.hidden_by && !e.entity_category);
       const controls: Control[] = [];
@@ -142,7 +165,7 @@ export class Devices {
         // A TV box's remote is an entity of its own beside the player; its keys are sent there.
         const remote = domain === "media_player" && REMOTE_WORDS[integration] ? ents.find((x: any) => x.device_id === d.id && !x.disabled_by && String(x.entity_id).startsWith("remote."))?.entity_id as string | undefined : undefined;
         const wakes = domain === "media_player" && integration === "webostv";
-        snap.controls.set(e.id, { entityId: e.entity_id, deviceId: d.id, domain, integration, host, ...(remote ? { remote } : {}),
+        snap.controls.set(e.id, { entityId: e.entity_id, deviceId: d.id, domain, integration, host, ...(remote ? { remote } : {}), ...(maTwin.has(e.entity_id) ? { ma: maTwin.get(e.entity_id) } : {}),
           ...(domain === "media_player" && integration === "apple_tv" ? { box: (d.config_entries as string[]).find((id) => entryDomain.get(id) === "apple_tv") } : {}),
           ...(wakes ? { entry: (d.config_entries as string[]).find((id) => entryDomain.get(id) === "webostv"), mac: ((d.connections ?? []) as [string, string][]).find((c) => c[0] === "mac")?.[1] } : {}),
           ...(beside.length ? { events: beside.filter((x: string) => /^event\..*_(ding|motion)$/.test(x)), activity: beside.find((x: string) => /^sensor\..*_last_activity$/.test(x)) } : {}) });
@@ -476,7 +499,7 @@ export class Devices {
     await new Promise((r) => setTimeout(r, 2500));
   }
 
-  async player(controlId: string): Promise<{ entityId: string; integration: string; host?: string }> {
+  async player(controlId: string): Promise<{ entityId: string; integration: string; host?: string; ma?: string }> {
     const snap = await this.snapshot();
     const ref = snap.controls.get(controlId);
     const dev = ref && snap.devices.find((d) => d.id === ref.deviceId);

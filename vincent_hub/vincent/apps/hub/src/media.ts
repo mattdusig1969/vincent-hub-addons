@@ -19,6 +19,7 @@ import { SmapiService, type SmapiItem } from "./smapi.ts";
 import { lineupGroups, SxmLineup } from "./sxm.ts";
 import { dir } from "./store.ts";
 import { appLogos } from "./applogos.ts";
+import { Music, MUSIC } from "./music.ts";
 import type { MediaGroup, MediaItem, MediaSources, ServiceStatus } from "../../../packages/core/src/index.ts";
 
 /** Sonos's own numbers for the services Vincent knows how to show. */
@@ -150,7 +151,23 @@ export class Media {
   private linkTimer?: NodeJS.Timeout;
   private browseCache = new Map<string, { at: number; items: MediaItem[] }>();
 
-  constructor(ha: HA, devices: Devices) { this.ha = ha; this.devices = devices; }
+  readonly music: Music;
+  constructor(ha: HA, devices: Devices) { this.ha = ha; this.devices = devices; this.music = new Music(ha, picture); }
+
+  /** Music Assistant's entity for a player: the player itself when only Music Assistant reaches it. */
+  private maFor(p: { entityId: string; integration: string; ma?: string }): string | undefined { return p.integration === MUSIC ? p.entityId : p.ma; }
+
+  async musicBrowse(controlId: string, id: string): Promise<MediaItem[]> {
+    const ma = this.maFor(await this.devices.player(controlId));
+    if (!ma) throw new Error("Music Assistant does not reach this speaker.");
+    return this.music.browse(ma, id);
+  }
+  /** A Sonos plays Spotify itself, through its own sign-in: that Spotify is shown, not Music Assistant's copy of it. */
+  async musicSearch(controlId: string, q: string): Promise<MediaGroup[]> {
+    const p = await this.devices.player(controlId);
+    if (!this.maFor(p)) return [];
+    return this.music.search(q, p.integration === "sonos" ? ["spotify"] : []);
+  }
 
   /** Home Assistant plays radio through its own radio integration, which every new hub has. */
   private async hasRadio(): Promise<boolean> {
@@ -166,7 +183,11 @@ export class Media {
     const out: MediaSources = { favourites: [], playlists: [], inputs: [], radio: screen ? false : await this.hasRadio(), siriusxm: false, spotify: false, ...(screen ? { screen: true } : {}) };
     const list: string[] = Array.isArray(a.source_list) ? a.source_list : [];
 
-    if (p.integration === "sonos" && p.host) {
+    const ma = this.maFor(p);
+    if (ma && !screen && (await this.music.entryId().catch(() => ""))) out.music = true;
+    if (p.integration === MUSIC) {
+      // Only Music Assistant reaches it: everything comes from there (its own queue is not something to choose).
+    } else if (p.integration === "sonos" && p.host) {
       const [favs, lists] = await Promise.all([sonosBrowse(p.host, "FV:2"), sonosBrowse(p.host, "SQ:").catch(() => [])]);
       const groups = new Map<string, MediaItem[]>();
       for (const f of favs) groups.set(f.service, [...(groups.get(f.service) ?? []), { kind: "favourite", id: f.id, title: f.title, subtitle: f.service, art: picture(f.art) }]);
@@ -308,7 +329,7 @@ export class Media {
 
     // What this person starred is what they mean, when one of their stars has that name.
     if (!want) {
-      const mine = best((opts.stars ?? []).filter((it) => (echo ? ["sxm", "spotify", "radio", "amazon"] : ["favourite", "playlist", "sxm", "spotify", "radio"]).includes(it.kind)));
+      const mine = best((opts.stars ?? []).filter((it) => (echo ? ["sxm", "spotify", "radio", "amazon"] : ["favourite", "playlist", "sxm", "spotify", "radio", "music"]).includes(it.kind)));
       if (mine && mine.s >= 2) { try { return await start(mine.it, "your favorites"); } catch { /* no longer playable here: look further */ } }
     }
 
@@ -353,6 +374,12 @@ export class Media {
       const pick = playable.find((x) => score(x.it.title, x.it.subtitle) >= 2) ?? playable[0];
       if (pick) return start(pick.it, "Spotify");
     }
+    if (src?.music) {
+      const groups = await this.musicSearch(controlId, query).catch(() => []);
+      const all = groups.flatMap((g) => g.items);
+      const pick = all.find((it) => score(it.title, it.subtitle) >= 2) ?? all[0];
+      if (pick) return start(pick, "your music services");
+    }
     if (saved) return start(saved.it, "the household's favorites");
     if (stations[0]) return start(stations[0], "internet radio");
     if (src?.radio) { const more = await radio("", words[0]).catch(() => []); if (more[0]) return start(more[0], "internet radio"); }
@@ -382,6 +409,11 @@ export class Media {
         default: throw new Error("An Echo cannot play that. Choose something from SiriusXM, Spotify, Amazon Music or Radio.");
       }
       return;
+    }
+    if (item.kind === "music") {
+      const ma = this.maFor(p);
+      if (!ma) throw new Error("Music Assistant does not reach this speaker.");
+      return this.music.play(ma, id);
     }
     switch (item.kind) {
       case "favourite": await play("favorite_item_id", id); break;
