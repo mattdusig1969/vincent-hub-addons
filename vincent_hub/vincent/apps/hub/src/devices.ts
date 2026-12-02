@@ -68,6 +68,7 @@ interface Snapshot {
 /** What an Echo was last asked to play, and the song it was reporting just before: see the media control below. */
 const asked = new Map<string, { title: string; from: string; was: string; at: number }>();
 interface Zone { name: string; main: string; bypass?: string; trouble?: string }
+// A contact sensor whose name says neither door nor window comes with no kind at all: it is still an opening.
 const ZONE_KIND: Record<string, AlarmZone["kind"]> = { door: "door", garage_door: "door", opening: "door", window: "window", motion: "motion", occupancy: "motion", presence: "motion", smoke: "smoke", carbon_monoxide: "smoke", gas: "smoke", moisture: "water" };
 
 export function askedToPlay(entityId: string, title: string, from: string, was: string): void { asked.set(entityId, { title, from, was, at: Date.now() }); }
@@ -669,7 +670,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const state = ({ disarmed: "off", armed_home: "home", armed_away: "away", armed_night: "night", armed_vacation: "away", armed_custom_bypass: "home", arming: "arming", disarming: "arming", pending: "pending", triggered: "triggered" } as Record<string, Extract<Control, { kind: "alarm" }>["state"]>)[st] ?? "off";
       const zones: AlarmZone[] = (zoneRefs ?? []).map((z) => {
         const m = get?.(z.main);
-        return { name: z.name, kind: ZONE_KIND[String(m?.attributes?.device_class ?? "")] ?? "other", open: m?.state === "on",
+        return { name: z.name, kind: m?.attributes?.device_class ? ZONE_KIND[String(m.attributes.device_class)] ?? "other" : "door", open: m?.state === "on",
           ...(z.bypass && get?.(z.bypass)?.state === "on" ? { bypassed: true } : {}), ...(z.trouble && get?.(z.trouble)?.state === "on" ? { trouble: true } : {}),
           ...(!m || m.state === "unavailable" ? { offline: true } : {}) };
       });
