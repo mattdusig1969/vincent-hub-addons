@@ -90,6 +90,8 @@ export type Control =
       group: string[];
       /** True when it can play together with other speakers of its kind. */
       groups: boolean;
+      /** The kind it groups with ("sonos", "heos", "linkplay", "bluesound" ...): only speakers of the same kind play together. */
+      groupKind?: string;
       /** "sonos" = the hub can list this speaker's favourites and playlists. */
       library: "sonos" | "none";
     })

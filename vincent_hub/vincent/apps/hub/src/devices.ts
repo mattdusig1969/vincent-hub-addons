@@ -584,7 +584,9 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
         art: a.entity_picture ? `/api/art/${id}?v=${hash(String(a.entity_picture))}` : undefined,
         source: typeof a.source === "string" ? a.source : undefined, inputs, library: sonos ? "sonos" : "none",
         group: (Array.isArray(a.group_members) && a.group_members.length ? (a.group_members as string[]).map((e) => byEntity.get(e)).filter((x): x is string => !!x) : [id]),
-        groups: sonos,
+        // Any speaker Home Assistant says can join others (Sonos, Denon/Marantz HEOS, WiiM and other LinkPlay, Bluesound, MusicCast):
+        // it plays together with speakers of its own kind.
+        ...(sonos || canGroup(a) ? { groups: true, groupKind: integration } : { groups: false }),
         ...((Number(a.supported_features ?? 0) & 8) === 8 ? { mutes: true, muted: !!a.is_volume_muted } : {}),
         ...(remote ? { remote: true } : {}), ...(typeof a.app_name === "string" && a.app_name ? { app: a.app_name } : {}),
         ...(stale ? { title: ask!.title, artist: ask!.from, album: undefined, art: undefined } : {}),
@@ -606,6 +608,10 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
     default: return { ...base, kind: "switch", on: s?.state === "on" };
   }
 }
+
+/** Home Assistant's "can join other speakers" feature. */
+export const GROUPING = 524288;
+const canGroup = (a: Record<string, any>) => (Number(a.supported_features ?? 0) & GROUPING) === GROUPING;
 
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 const clamp = (v: number | undefined, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(v ?? lo)));

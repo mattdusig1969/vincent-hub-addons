@@ -159,7 +159,8 @@ function stateOf(c: Control): string {
     // A TV that is "on" (often showing a game console or an input, with nothing "playing") is on: said plainly, never left to read as idle.
     case "media": {
       // What it is showing: the app, else the input it is on (a TV on "PS5 Game Console" is someone playing the PlayStation). A speaker's line-in is not news.
-      const showing = c.app || (c.powered || c.state === "playing" ? (c.library !== "sonos" ? c.source : undefined) : undefined);
+      // A speaker someone's phone is sending to over AirPlay: said, so the host knows the music is coming from a phone.
+      const showing = c.app || (c.powered || c.state === "playing" ? (/^airplay$/i.test(c.source ?? "") ? "music sent from someone's phone over AirPlay" : c.library !== "sonos" ? c.source : undefined) : undefined);
       return `${c.powered && c.state !== "playing" ? "switched ON" : c.state === "playing" ? `playing ${[c.title, c.artist].filter(Boolean).join(" by ") || "something"}${c.volume !== undefined ? `, volume ${c.volume}%` : ""}` : c.state}${showing && c.state !== "off" ? `, showing ${showing}` : ""}${c.library === "none" && c.inputs.length ? `; apps and inputs it can open: ${c.inputs.slice(0, 40).join(", ")}` : ""}`;
     }
     case "climate": return `${c.current ?? "?"}° now, set to ${c.target ?? "?"}°${c.mode ? `, mode ${c.mode}` : ""}`;

@@ -8,7 +8,7 @@
  *
  * Internet radio: the public Radio Browser directory. No account, no key.
  */
-import { askedToPlay } from "./devices.ts";
+import { askedToPlay, GROUPING } from "./devices.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -416,11 +416,12 @@ export class Media {
    */
   async group(controlId: string, members: unknown): Promise<void> {
     const p = await this.devices.player(controlId);
-    if (p.integration !== "sonos") throw new Error("That player cannot play together with others.");
+    const can = (e: string) => (Number(this.ha.states.get(e)?.attributes?.supported_features ?? 0) & GROUPING) === GROUPING;
+    if (p.integration !== "sonos" && !can(p.entityId)) throw new Error("That player cannot play together with others.");
     const wanted = new Set<string>([p.entityId]);
     for (const id of Array.isArray(members) ? members.map(String) : []) {
       const m = await this.devices.player(id);
-      if (m.integration !== p.integration) throw new Error("Only speakers of the same kind can play together.");
+      if (m.integration !== p.integration || (m.integration !== "sonos" && !can(m.entityId))) throw new Error("Only speakers of the same kind can play together.");
       wanted.add(m.entityId);
     }
     const now = (this.ha.states.get(p.entityId)?.attributes?.group_members as string[] | undefined) ?? [p.entityId];
