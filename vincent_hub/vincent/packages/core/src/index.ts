@@ -71,7 +71,7 @@ export type Control =
       /** What it shows now: a colour (0xRRGGBB) or a white (kelvin). Neither when off or not known. */
       rgb?: number; kelvin?: number;
     })
-  | (ControlBase & { kind: "switch"; on: boolean })
+  | (ControlBase & { kind: "switch"; on: boolean; /** A fan that has speeds: how fast now, 1 to 100 (0 when off). */ speed?: number })
   | (ControlBase & {
       kind: "media"; state: "playing" | "paused" | "idle" | "off"; /** The TV or box is switched on (Home Assistant says "on"), though nothing is "playing": a game console or an input showing. */ powered?: boolean; title?: string; artist?: string; album?: string; volume?: number;
       /** True when its sound can only be turned up or down a step at a time (a TV whose sound comes from a soundbar): there is no level to show or set. */
@@ -129,7 +129,42 @@ export type Control =
       live: boolean;
       /** The last time it saw motion or its button was pressed. */
       event?: { at: string; kind: "motion" | "ding" };
+    })
+  | (ControlBase & {
+      /** Something that only reports: a door or window, motion, a leak, smoke, the temperature, a reading. Nothing to press. */
+      kind: "sensor";
+      sense: SenseKind;
+      /** For a yes-or-no sensor: open, wet, smoke, movement now. */
+      on?: boolean;
+      /** For a reading: the number, and its unit as the maker gives it ("°F", "%", "W"). */
+      value?: number; unit?: string;
+      /** For a reading in words (a washer's "Rinsing"). */
+      text?: string;
+      /** True when this is something to act on now: water, smoke, carbon monoxide, gas. */
+      alert?: boolean;
+    })
+  | (ControlBase & {
+      /** A robot vacuum, or a robot mower (`mower`). */
+      kind: "robot"; mower?: boolean;
+      state: "working" | "docked" | "returning" | "paused" | "idle" | "error";
+      /** How full its battery is, 0 to 100, when it says. */
+      battery?: number;
+    })
+  | (ControlBase & { kind: "valve"; open: boolean })
+  | (ControlBase & {
+      /** A water heater. */
+      kind: "water"; current?: number; target?: number; mode: string;
+      /** Its modes in its maker's words ("Eco", "Heat pump", "Off"). */
+      modes: string[];
+      min?: number; max?: number;
+    })
+  | (ControlBase & {
+      /** A humidifier, dehumidifier or air purifier that sets a humidity. */
+      kind: "humidity"; on: boolean; target?: number; current?: number; dry?: boolean; min?: number; max?: number;
     });
+
+/** What a sensor senses. */
+export type SenseKind = "door" | "window" | "garage" | "motion" | "presence" | "leak" | "smoke" | "co" | "gas" | "temperature" | "humidity" | "air" | "power" | "energy" | "battery" | "state" | "other";
 
 /** One of an alarm's sensors. `open` = a door or window open, or a motion detector seeing movement. */
 export interface AlarmZone { name: string; kind: "door" | "window" | "motion" | "smoke" | "water" | "other"; open: boolean; bypassed?: boolean; trouble?: boolean; offline?: boolean }
@@ -141,7 +176,9 @@ export type Action =
   | "lock" | "unlock"
   | "arm" | "disarm"
   | "open" | "close"
-  | "key";
+  | "key"
+  /** A robot: start working, pause, go back to its dock. A fan: its speed (value). A humidifier: the humidity it keeps (value). */
+  | "start" | "dock" | "speed" | "humidity";
 
 /** The keys of a TV remote, in our own words. The hub turns each into what the TV's maker calls it. */
 export const REMOTE_KEYS = ["up", "down", "left", "right", "select", "back", "home", "playpause", "rewind", "forward", "volup", "voldown"] as const;
@@ -348,6 +385,12 @@ export interface Brand {
   guide?: string[];
   /** Which of the maker's devices this works for, in a sentence. */
   works?: string;
+  /** How much adding it asks of the household: easy = found by itself, a button or a sign-in · steps = a setting or code from the maker's app first · advanced = developer settings, keys or stream addresses. Absent when it cannot be added. */
+  setup?: "easy" | "steps" | "advanced";
+  /** Something to buy or fit first: "A Hue Bridge". */
+  requires?: string;
+  /** Who makes the part of Home Assistant that talks to it: built-in = Home Assistant itself (or Matter / HomeKit) · community = a well-used add-on made by other developers. */
+  source?: "built-in" | "community";
 }
 
 /** One question from a maker while a device is being added. */
@@ -514,10 +557,11 @@ export * from "./scenes.ts";
 export const RULES = [
   { id: "lights", name: "Lights and plugs", kinds: ["light", "switch"] },
   { id: "media", name: "Music and TV", kinds: ["media"] },
-  { id: "climate", name: "Thermostats", kinds: ["climate"] },
+  { id: "climate", name: "Thermostats, water heaters and humidifiers", kinds: ["climate", "water", "humidity"] },
   { id: "locks", name: "Locks", kinds: ["lock"] },
   { id: "alarm", name: "The alarm", kinds: ["alarm"] },
   { id: "doors", name: "Garage doors and shades", kinds: ["cover"] },
+  { id: "robots", name: "Robot vacuums, mowers and water valves", kinds: ["robot", "valve"] },
   { id: "announce", name: "Announcements to other rooms", kinds: [] },
   { id: "call", name: "Video calls between rooms", kinds: [] },
   { id: "talk", name: "Talking to the host", kinds: [] },
@@ -527,7 +571,7 @@ export const ruleFor = (kind: string): RuleId | undefined => RULES.find((r) => (
 /** The kinds of line in the home's activity log, for filtering it. */
 export const LOG_KINDS = [
   { id: "settings", name: "Settings" }, { id: "locks", name: "Locks" }, { id: "alarm", name: "Alarm" }, { id: "doors", name: "Doors" }, { id: "lights", name: "Lights" },
-  { id: "climate", name: "Climate" }, { id: "media", name: "Music and TV" }, { id: "scenes", name: "Scenes" },
+  { id: "climate", name: "Climate" }, { id: "media", name: "Music and TV" }, { id: "scenes", name: "Scenes" }, { id: "robots", name: "Robots and water" },
 ] as const;
 export type LogKind = (typeof LOG_KINDS)[number]["id"];
 /** One thing done to one control, in the log's words. "" = not worth a line (a slider nudged, a colour changed). */
@@ -544,7 +588,11 @@ export function controlWords(name: string, kind: string, action: string, value?:
     case "target": return `Set ${name} to ${value}°`;
     case "mode": return `Set ${name} to ${mode ?? "a new mode"}`;
     case "play": return kind === "media" ? `Started ${name} playing` : "";
-    case "pause": return kind === "media" ? `Paused ${name}` : "";
+    case "pause": return kind === "media" || kind === "robot" ? `Paused ${name}` : "";
+    case "start": return `Started ${name}`;
+    case "dock": return `Sent ${name} back to its dock`;
+    case "speed": return `Set ${name} to speed ${value}%`;
+    case "humidity": return `Set ${name} to ${value}% humidity`;
     default: return "";
   }
 }

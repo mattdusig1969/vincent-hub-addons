@@ -9,7 +9,7 @@ import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
 import { learnTv, tvAnswers, tvElsewhere, wakeTv } from "./tvpower.ts";
 import { MUSIC } from "./music.ts";
-import type { AddResult, AlarmZone, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
+import type { AddResult, AlarmZone, Category, Control, ControlRequest, Device, Needs, SenseKind } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
 /** Home Assistant's names for a thermostat's modes, and ours. */
@@ -26,7 +26,34 @@ const KIND: Record<string, { kind: Control["kind"]; category: Category; rank: nu
   cover: { kind: "cover", category: "other", rank: 5 },
   switch: { kind: "switch", category: "other", rank: 6 },
   fan: { kind: "switch", category: "other", rank: 6 },
+  water_heater: { kind: "water", category: "climate", rank: 2 },
+  humidifier: { kind: "humidity", category: "climate", rank: 2 },
+  vacuum: { kind: "robot", category: "other", rank: 5 },
+  lawn_mower: { kind: "robot", category: "other", rank: 5 },
+  valve: { kind: "valve", category: "other", rank: 5 },
+  // Things that only report. Shown only for a device that has nothing else to show (a leak sensor, a smoke alarm, a
+  // thermometer): a speaker's or a thermostat's own readings stay out of the way.
+  binary_sensor: { kind: "sensor", category: "other", rank: 8 },
+  sensor: { kind: "sensor", category: "other", rank: 9 },
 };
+
+/** What a sensor senses, from Home Assistant's device class. A sensor of any other class is not shown. */
+const SENSE: Record<string, Record<string, SenseKind>> = {
+  binary_sensor: { door: "door", opening: "door", window: "window", garage_door: "garage", motion: "motion", occupancy: "presence", presence: "presence", moisture: "leak", smoke: "smoke", carbon_monoxide: "co", gas: "gas" },
+  sensor: { temperature: "temperature", humidity: "humidity", carbon_dioxide: "air", pm25: "air", pm10: "air", aqi: "air", volatile_organic_compounds: "air", volatile_organic_compounds_parts: "air", power: "power", energy: "energy", battery: "battery", enum: "state" },
+};
+/** Which sense goes on which page, and which comes first when a device reports several. */
+const SENSE_PAGE: Record<SenseKind, Category> = { door: "security", window: "security", garage: "security", motion: "security", presence: "security", leak: "security", smoke: "security", co: "security", gas: "security", temperature: "climate", humidity: "climate", air: "climate", power: "other", energy: "other", battery: "other", state: "other", other: "other" };
+const SENSE_ORDER: SenseKind[] = ["smoke", "co", "gas", "leak", "door", "window", "garage", "motion", "presence", "state", "temperature", "humidity", "air", "power", "energy", "battery", "other"];
+/** Devices that are not part of the home: Home Assistant itself, phones, the internet connection. Their readings are never offered. */
+const NOT_A_THING = new Set(["sun", "backup", "go2rtc", "hassio", "matter", "thread", "otbr", "homeassistant", "raspberry_pi", "rpi_power", "homeassistant_green", "homeassistant_hardware", "mobile_app", "systemmonitor", "speedtestdotnet", "fastdotcom", "uptime", "met", "upnp", "ipp", "brother", "synology_dsm", "fritz", "local_todo", "shopping_list", "radio_browser", "google_translate", "cloud", "analytics", "music_assistant"]);
+/** A sensor's sense, or nothing when it is not one the app shows. An "enum" reading counts only when it says what a machine is doing. */
+function senseOf(domain: string, e: any): SenseKind | undefined {
+  const cls = String(e.device_class ?? e.original_device_class ?? "");
+  const k = SENSE[domain]?.[cls];
+  if (k === "state" && !/state|status|cycle|phase|program|operation|activity/i.test(`${e.original_name ?? ""} ${e.unique_id ?? ""}`)) return undefined;
+  return k;
+}
 
 /** For a discovery that has no entities yet: what kind of thing its integration brings. */
 const BY_INTEGRATION: Record<string, Category> = {
@@ -34,6 +61,8 @@ const BY_INTEGRATION: Record<string, Category> = {
   sonos: "media", apple_tv: "media", cast: "media", webostv: "media", samsungtv: "media", roku: "media", androidtv_remote: "media", heos: "media", denonavr: "media", bluesound: "media", yamaha_musiccast: "media",
   ring: "security", unifiprotect: "security", onvif: "security", reolink: "security", august: "security", yale: "security", schlage: "security", axis: "security", doorbird: "security", alarmdotcom: "security", totalconnect: "security", abode: "security",
   nest: "climate", ecobee: "climate", homekit_controller: "other", tado: "climate", sensibo: "climate",
+  econet: "climate", aosmith: "climate", vesync: "climate", mitsubishi_comfort: "climate", midea: "climate", daikin: "climate", nexia: "climate", fujitsu_fglair: "climate", venstar: "climate", airthings: "climate",
+  cync: "lights", control4: "lights", harmony: "media", tailwind: "security", elkm1: "security",
 };
 
 /** Integrations whose setup asks for an account or a pairing code. Placeholder list; the real flows come later. */
@@ -58,7 +87,7 @@ const REMOTE_WORDS: Record<string, Record<string, string>> = {
 interface Snapshot {
   devices: Device[];
   /** control id -> entity id + the device that owns it */
-  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string; /** For an alarm: its sensors (each a device of its own, from the same sign-in), with their bypass and trouble flags. */ zones?: Zone[] }>;
+  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string; /** For an alarm: its sensors (each a device of its own, from the same sign-in), with their bypass and trouble flags. */ zones?: Zone[]; /** For a sensor: what it senses. */ sense?: SenseKind }>;
   /** entity id -> control id, for naming the other players in a group */
   byEntity: Map<string, string>;
   /** device id -> waiting flow */
@@ -98,7 +127,7 @@ export class Devices {
         const ref = this.snap!.controls.get(c.id)!;
         // A control named after its device follows the household's name for that device.
         const own = ref.name ?? (ref.name = c.name);
-        const now = project(c.id, own === d.makerName ? d.name : own, ref.domain, this.ha.states.get(ref.entityId), ref.integration, this.snap!.byEntity, !!ref.remote, ref.zones, (e) => this.ha.states.get(e));
+        const now = project(c.id, own === d.makerName ? d.name : own, ref.domain, this.ha.states.get(ref.entityId), ref.integration, this.snap!.byEntity, !!ref.remote, ref.zones, (e) => this.ha.states.get(e), ref.sense);
         if (now.kind === "camera") now.event = this.lastEvent(ref);
         return now;
       });
@@ -151,16 +180,26 @@ export class Devices {
       if (twin) { maTwin.set(twin.entity_id, mine.entity_id); maFolded.add(d.id); }
     }
 
+    // An alarm's own sensors (each a device of its own, from the same sign-in) are shown inside the alarm, not again on their own.
+    const alarmEntries = new Set(ents.filter((e: any) => !e.disabled_by && String(e.entity_id).startsWith("alarm_control_panel.")).map((e: any) => e.config_entry_id));
+    const alarmDevs = new Set(ents.filter((e: any) => e.device_id && alarmEntries.has(e.config_entry_id) && !String(e.entity_id).startsWith("alarm_control_panel.")).map((e: any) => e.device_id));
+    for (const e of ents) if (alarmEntries.has(e.config_entry_id) && String(e.entity_id).startsWith("alarm_control_panel.")) alarmDevs.delete(e.device_id);
+
     for (const d of devs) {
       if (d.entry_type === "service" || d.disabled_by || maFolded.has(d.id)) continue;
       const integration = (d.config_entries as string[]).map((id) => entryDomain.get(id)).find(Boolean) ?? "";
       const mine = ents.filter((e: any) => e.device_id === d.id && !e.disabled_by && !e.hidden_by && !e.entity_category);
       const controls: Control[] = [];
       let best: { category: Category; rank: number } | undefined;
+      const senses = new Map<string, SenseKind>(); // control id -> what it senses, for the sensors among them
       for (const e of mine) {
         const domain = String(e.entity_id).split(".")[0];
-        const k = KIND[domain];
-        if (!k) continue;
+        const k0 = KIND[domain];
+        if (!k0) continue;
+        const sense = k0.kind === "sensor" ? senseOf(domain, e) : undefined;
+        if (k0.kind === "sensor" && (!sense || NOT_A_THING.has(integration) || alarmDevs.has(d.id))) continue;
+        const k = sense ? { ...k0, category: SENSE_PAGE[sense] } : k0;
+        if (sense) senses.set(e.id, sense);
         if (!best || k.rank < best.rank) best = k;
         const name = e.name || e.original_name || d.name_by_user || d.name || "";
         // The device's own address (a Sonos speaker answers there), never pinned: Home Assistant keeps it current.
@@ -192,7 +231,16 @@ export class Devices {
           ...(wakes ? { entry: (d.config_entries as string[]).find((id) => entryDomain.get(id) === "webostv"), mac: ((d.connections ?? []) as [string, string][]).find((c) => c[0] === "mac")?.[1] } : {}),
           ...(beside.length ? { events: beside.filter((x: string) => /^event\..*_(ding|motion)$/.test(x)), activity: beside.find((x: string) => /^sensor\..*_last_activity$/.test(x)) } : {}) });
         snap.byEntity.set(e.entity_id, e.id);
-        controls.push(project(e.id, name, domain, undefined, integration, snap.byEntity, !!remote));
+        if (sense) snap.controls.get(e.id)!.sense = sense;
+        controls.push(project(e.id, name, domain, undefined, integration, snap.byEntity, !!remote, undefined, undefined, sense));
+      }
+      // Readings only for a device that has nothing else to show; the most telling first, four at most, its battery only when it has nothing else to say.
+      if (senses.size) {
+        const others = controls.some((c) => c.kind !== "sensor");
+        const keep = others ? [] : [...senses].sort((a, b) => SENSE_ORDER.indexOf(a[1]) - SENSE_ORDER.indexOf(b[1])).filter(([, k], _i, all) => k !== "battery" || all.length === 1).slice(0, 4).map(([id]) => id);
+        for (const id of senses.keys()) if (!keep.includes(id)) { const ref = snap.controls.get(id); if (ref) snap.byEntity.delete(ref.entityId); snap.controls.delete(id); }
+        controls.splice(0, controls.length, ...controls.filter((c) => c.kind !== "sensor" || keep.includes(c.id)).sort((a, b) => (a.kind === "sensor" && b.kind === "sensor" ? keep.indexOf(a.id) - keep.indexOf(b.id) : 0)));
+        if (!others && keep.length) best = { ...KIND.sensor, category: SENSE_PAGE[senses.get(keep[0])!] };
       }
       if (!controls.length) continue; // nothing the app could do with it
       const entryIds = d.config_entries as string[];
@@ -439,7 +487,11 @@ export class Devices {
       case "brightness": await call("turn_on", { brightness_pct: clamp(v, 1, 100), ...tint(req) }); break;
       case "color": case "white": if (domain !== "light" || !Object.keys(tint(req)).length) throw new Error("unknown action"); await call("turn_on", tint(req)); break;
       case "play": await call("media_play"); break;
-      case "pause": await call("media_pause"); break;
+      case "pause": if (domain === "vacuum" || domain === "lawn_mower") await call("pause"); else await call("media_pause"); break;
+      case "start": if (domain === "vacuum") await call("start"); else if (domain === "lawn_mower") await call("start_mowing"); else throw new Error("unknown action"); break;
+      case "dock": if (domain === "vacuum") await call("return_to_base"); else if (domain === "lawn_mower") await call("dock"); else throw new Error("unknown action"); break;
+      case "speed": if (domain !== "fan") throw new Error("unknown action"); if (clamp(v, 0, 100) === 0) await call("turn_off"); else await call("set_percentage", { percentage: clamp(v, 1, 100) }); break;
+      case "humidity": if (domain !== "humidifier") throw new Error("unknown action"); await call("set_humidity", { humidity: clamp(v, 0, 100) }); break;
       case "next": await call("media_next_track"); break;
       case "previous": await call("media_previous_track"); break;
       case "volume": {
@@ -464,6 +516,12 @@ export class Devices {
         break;
       }
       case "mode": {
+        if (domain === "water_heater") {
+          const list = (this.ha.states.get(entityId)?.attributes?.operation_list as string[] | undefined) ?? [];
+          if (!req.mode || !list.includes(req.mode)) throw new Error("That water heater does not have that setting.");
+          await call("set_operation_mode", { operation_mode: req.mode });
+          break;
+        }
         const theirs = Object.entries(MODE_OURS).find(([, ours]) => ours === req.mode)?.[0];
         const has = (this.ha.states.get(entityId)?.attributes?.hvac_modes as string[] | undefined) ?? [];
         if (domain !== "climate" || !theirs || !has.includes(theirs)) throw new Error("That thermostat does not have that mode.");
@@ -511,8 +569,8 @@ export class Devices {
         }
         break;
       }
-      case "open": await call("open_cover"); break;
-      case "close": await call("close_cover"); break;
+      case "open": await call(domain === "valve" ? "open_valve" : "open_cover"); break;
+      case "close": await call(domain === "valve" ? "close_valve" : "close_cover"); break;
       default: throw new Error("unknown action");
     }
   }
@@ -602,7 +660,7 @@ export class Devices {
   }
 }
 
-function project(id: string, name: string, domain: string, s: HaState | undefined, integration: string, byEntity: Map<string, string>, remote = false, zoneRefs?: Zone[], get?: (entityId: string) => HaState | undefined): Control {
+function project(id: string, name: string, domain: string, s: HaState | undefined, integration: string, byEntity: Map<string, string>, remote = false, zoneRefs?: Zone[], get?: (entityId: string) => HaState | undefined, sense?: SenseKind): Control {
   const a = s?.attributes ?? {};
   const base = { id, name, available: !!s && s.state !== "unavailable" && s.state !== "unknown", changed: s?.last_changed };
   switch (KIND[domain].kind) {
@@ -680,7 +738,32 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
     case "cover": return { ...base, kind: "cover", open: s?.state !== "closed", door: ["garage", "door", "gate"].includes(String(a.device_class ?? "")) };
     // Feature 2 = it can stream. A sleeping battery camera says "idle", never "unavailable".
     case "camera": return { ...base, kind: "camera", still: `/api/cameras/${id}/still`, live: (Number(a.supported_features ?? 0) & 2) === 2 };
-    default: return { ...base, kind: "switch", on: s?.state === "on" };
+    case "sensor": {
+      const k = sense ?? "other", st = String(s?.state ?? "");
+      if (domain === "binary_sensor") { const on = st === "on"; return { ...base, kind: "sensor", sense: k, on, ...(on && ["leak", "smoke", "co", "gas"].includes(k) ? { alert: true } : {}) }; }
+      const n = Number(st);
+      if (st !== "" && Number.isFinite(n) && k !== "state") return { ...base, kind: "sensor", sense: k, value: Math.round(n * 10) / 10, ...(a.unit_of_measurement ? { unit: String(a.unit_of_measurement) } : {}) };
+      return { ...base, kind: "sensor", sense: k, ...(st && !/^(unknown|unavailable)$/.test(st) ? { text: st.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) } : {}) };
+    }
+    case "robot": {
+      const st = String(s?.state ?? "");
+      const state = ({ cleaning: "working", mowing: "working", docked: "docked", returning: "returning", paused: "paused", idle: "idle", error: "error" } as Record<string, Extract<Control, { kind: "robot" }>["state"]>)[st] ?? "idle";
+      return { ...base, kind: "robot", state, ...(domain === "lawn_mower" ? { mower: true } : {}), ...(typeof a.battery_level === "number" ? { battery: Math.round(a.battery_level) } : {}) };
+    }
+    case "valve": return { ...base, kind: "valve", open: s?.state === "open" || s?.state === "opening" };
+    case "water": {
+      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+      return { ...base, kind: "water", current: num(a.current_temperature), target: num(a.temperature), mode: String(a.operation_mode ?? s?.state ?? ""), modes: Array.isArray(a.operation_list) ? (a.operation_list as string[]) : [], min: num(a.min_temp), max: num(a.max_temp) };
+    }
+    case "humidity": {
+      const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+      return { ...base, kind: "humidity", on: s?.state === "on", target: num(a.humidity), current: num(a.current_humidity), ...(a.device_class === "dehumidifier" ? { dry: true } : {}), min: num(a.min_humidity), max: num(a.max_humidity) };
+    }
+    default: {
+      // A fan that has speeds (Home Assistant's feature 1) says how fast it is going.
+      const speed = domain === "fan" && (Number(a.supported_features ?? 0) & 1) === 1 ? (s?.state === "on" ? Math.round(Number(a.percentage ?? 0)) : 0) : undefined;
+      return { ...base, kind: "switch", on: s?.state === "on", ...(speed !== undefined ? { speed } : {}) };
+    }
   }
 }
 

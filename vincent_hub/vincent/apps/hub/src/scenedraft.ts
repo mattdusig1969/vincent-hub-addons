@@ -56,7 +56,7 @@ const SCHEMA = {
     whole: { type: "BOOLEAN", description: "True only when the scene is for the whole home (everything off, good night, leaving)." },
     steps: { type: "ARRAY", items: { type: "OBJECT", properties: {
       handle: { type: "STRING" },
-      do: { type: "STRING", enum: ["on", "off", "dim", "open", "close", "lock", "play", "stop", "input"] },
+      do: { type: "STRING", enum: ["on", "off", "dim", "open", "close", "lock", "play", "stop", "input", "start", "dock"] },
       level: { type: "NUMBER", description: "For dim: brightness 1 to 100." },
       music: { type: "STRING", description: "For play: what to play, as the person named it (a station, a channel, an artist, a playlist)." },
       from: { type: "STRING", enum: ["siriusxm", "spotify", "radio", "amazon", "favourites"], description: "For play: the service, only if the person named one." },
@@ -102,6 +102,8 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     if (c.kind === "switch") return "on, off";
     if (c.kind === "cover") return "open, close";
     if (c.kind === "lock") return "lock";
+    if (c.kind === "robot") return "start, dock (send it home)";
+    if (c.kind === "valve") return "water off (close), water on (open)";
     if (c.kind === "media" && isScreen(c)) { const list = inputs.get(c.id) ?? []; return `a TV or TV box: on, off${list.length ? `, input (${list.slice(0, 40).join(" | ")})` : ""}`; }
     return "a speaker: play, stop";
   };
@@ -139,6 +141,8 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     if (c.kind === "light") step = act === "off" ? { id: c.id, action: "off" } : act === "dim" && c.dimmable ? { id: c.id, action: "brightness", value: Math.min(100, Math.max(1, Math.round(Number(s.level) || 50))) } : { id: c.id, action: "on" };
     else if (c.kind === "switch") step = { id: c.id, action: act === "off" ? "off" : "on" };
     else if (c.kind === "cover") { if (act === "close") step = { id: c.id, action: "close" }; else if (act === "open") step = { id: c.id, action: "open" }; }
+    else if (c.kind === "robot") { if (act === "start" || act === "dock") step = { id: c.id, action: act }; }
+    else if (c.kind === "valve") { if (act === "close" || act === "open") step = { id: c.id, action: act }; }
     else if (c.kind === "lock") { if (act === "lock") step = { id: c.id, action: "lock" }; else missing.push(`${name}: a scene never unlocks a door`); }
     else if (c.kind === "media" && isScreen(c)) {
       if (act === "off") step = { id: c.id, action: "off" };

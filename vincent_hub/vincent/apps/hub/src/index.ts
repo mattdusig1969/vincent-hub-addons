@@ -308,7 +308,7 @@ setInterval(async () => {
       } else {
         if (was === undefined || cur === was) continue;
         // A camera's state is its latest event and when; anything else is the one word it waits for.
-        hit = ev.to === "motion" || ev.to === "ding" ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
+        hit = (ev.to === "motion" || ev.to === "ding") && cur.includes("@") ? cur.startsWith(`${ev.to}@`) && now - Date.parse(cur.slice(ev.to.length + 1)) < 90_000 : cur === ev.to;
       }
       if (!hit || !whenAllows(w, now, zone, sunTimes()) || now - (triggerRan.get(s.id) ?? 0) < 60_000) continue;
       if (w.held) heldDone.add(key);
@@ -319,6 +319,30 @@ setInterval(async () => {
     for (const [id, v] of state) triggerWas.set(id, v);
   } catch { /* next time */ }
 }, 2000);
+// Water, smoke, carbon monoxide or gas: every phone that can be reached is told at once, whether or not anyone made a
+// scene for it, and the activity log says so. Told once each time it goes off; a sensor that was already going off when
+// the hub started is told too.
+const safetyWas = new Map<string, boolean>();
+const SAFETY_WORDS: Record<string, string> = { leak: "Water detected", smoke: "Smoke detected", co: "Carbon monoxide detected", gas: "Gas detected" };
+setInterval(async () => {
+  if (!ha.connected || !store.setUp) return;
+  try {
+    for (const d of await devices.all()) {
+      if (d.status !== "added") continue;
+      for (const c of d.controls) {
+        if (c.kind !== "sensor" || !SAFETY_WORDS[c.sense]) continue;
+        const now = !!c.alert && c.available, was = safetyWas.get(c.id) ?? false;
+        safetyWas.set(c.id, now);
+        if (!now || was) continue;
+        const where = d.rooms.length ? ` in the ${store.rooms().find((r) => r.id === d.rooms[0])?.name ?? "home"}` : "";
+        const line = `${SAFETY_WORDS[c.sense]}: ${d.name}${where}`;
+        console.log(`[safety] ${line}`);
+        changes.add(d.name, line, "alarm");
+        alerts.send([], SAFETY_WORDS[c.sense], `${d.name}${where}. Check it now.`).catch(() => {});
+      }
+    }
+  } catch { /* next time */ }
+}, 3000);
 const echoSame = new Map<string, { sig: string; since: number }>();
 let echoFresh = 0;
 /** Somebody's starred music changed (or whose device it is): every open app checks its own list at once. */

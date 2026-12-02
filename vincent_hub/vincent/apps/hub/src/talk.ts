@@ -170,6 +170,18 @@ function stateOf(c: Control): string {
       return !z.length ? "" : `; ${open.length ? `OPEN: ${open.join(", ")}${c.state === "off" ? " (not ready to set)" : ""}` : "every door and window shut"}${by.length ? `; bypassed: ${by.join(", ")}` : ""}${bad.length ? `; needs a look: ${bad.join(", ")}` : ""}`;
     })();
     case "cover": return c.open ? "OPEN" : "closed";
+        case "sensor": {
+      if (c.on !== undefined) {
+        const yes = ({ door: "OPEN", window: "OPEN", garage: "OPEN", motion: "movement now", presence: "someone there", leak: "WATER DETECTED", smoke: "SMOKE DETECTED", co: "CARBON MONOXIDE DETECTED", gas: "GAS DETECTED" } as Record<string, string>)[c.sense] ?? "on";
+        const no = ({ door: "closed", window: "closed", garage: "closed", motion: "still", presence: "no one", leak: "dry", smoke: "clear", co: "clear", gas: "clear" } as Record<string, string>)[c.sense] ?? "off";
+        return `${c.sense} sensor: ${c.on ? yes : no}`;
+      }
+      return `${c.sense}: ${c.value !== undefined ? `${c.value}${c.unit ? ` ${c.unit}` : ""}` : c.text ?? "unknown"}`;
+    }
+    case "robot": return `${c.mower ? "robot mower" : "robot vacuum"}: ${{ working: c.mower ? "mowing" : "cleaning", docked: "docked", returning: "heading back to its dock", paused: "paused", idle: "idle", error: "STUCK, needs help" }[c.state]}${c.battery !== undefined ? `, battery ${c.battery}%` : ""}`;
+    case "valve": return `water valve ${c.open ? "open" : "CLOSED"}`;
+    case "water": return `water heater ${c.current ?? "?"}° now, set to ${c.target ?? "?"}°${c.mode ? `, ${c.mode}` : ""}`;
+    case "humidity": return `${c.dry ? "dehumidifier" : "humidifier"} ${c.on ? "on" : "off"}${c.target !== undefined ? `, keeping ${c.target}%` : ""}${c.current !== undefined ? `, room at ${c.current}%` : ""}`;
     default: return "";
   }
 }
@@ -227,7 +239,7 @@ const TOOLS = [{ functionDeclarations: [
   { name: "control", description: "Change one device. Use the handle from THE HOUSE NOW. Cannot unlock or open anything.",
     parameters: { type: "OBJECT", properties: {
       handle: { type: "STRING", description: "The device's handle, like c3." },
-      action: { type: "STRING", enum: ["on", "off", "brightness", "pause", "play", "next", "volume", "target", "mode", "lock", "close", "arm"], description: "on/off for lights, plugs, TVs and TV boxes; brightness (value 1-100) for lights; pause, play (resume), next, volume (value 0-100) for music and TV; target (value = degrees) and mode for thermostats; lock for locks; close for garage doors and shades; arm (with alarm_mode) for the alarm. The alarm can never be turned off by asking." },
+      action: { type: "STRING", enum: ["on", "off", "brightness", "pause", "play", "next", "volume", "target", "mode", "lock", "close", "arm", "start", "dock", "humidity"], description: "on/off for lights, plugs, fans, humidifiers, TVs and TV boxes; brightness (value 1-100) for lights; pause, play (resume), next, volume (value 0-100) for music and TV; target (value = degrees) and mode for thermostats, target for water heaters; humidity (value = percent) for humidifiers; lock for locks; close for garage doors, shades and water valves (turning the water off); start, pause and dock (send it home) for robot vacuums and mowers; arm (with alarm_mode) for the alarm. The alarm can never be turned off by asking. Sensors only report; there is nothing to do to them." },
       value: { type: "NUMBER", description: "The brightness, volume or temperature, when the action needs one." },
       mode: { type: "STRING", enum: CLIMATE_MODES.map((m) => m.id), description: "For a thermostat's mode." },
       alarm_mode: { type: "STRING", enum: ["home", "away", "night"], description: "For arm: home = Stay (people inside), away, or night." },
@@ -298,7 +310,7 @@ const TOOLS = [{ functionDeclarations: [
   { name: "add_to_list", description: "Add one thing to one of the home's lists.",
     parameters: { type: "OBJECT", properties: { list: { type: "STRING", description: "The list's name, as in THE HOUSE NOW." }, item: { type: "STRING" } }, required: ["list", "item"] } },
 ] }];
-const ALLOWED: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], media: ["on", "off", "pause", "play", "next", "volume"], climate: ["target", "mode"], lock: ["lock"], cover: ["close"], alarm: ["arm"] };
+const ALLOWED: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], media: ["on", "off", "pause", "play", "next", "volume"], climate: ["target", "mode"], lock: ["lock"], cover: ["close"], alarm: ["arm"], robot: ["start", "pause", "dock"], valve: ["close"], water: ["target"], humidity: ["on", "off", "humidity"] };
 const SAFETY = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"].map((category) => ({ category, threshold: "BLOCK_LOW_AND_ABOVE" }));
 
 /** For a second try after a harmless answer was stopped: unkindness is judged a little less strictly (a host telling its own sad story trips the strictest setting); everything else stays as strict. */

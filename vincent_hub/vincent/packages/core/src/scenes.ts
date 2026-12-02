@@ -123,11 +123,11 @@ export interface SceneWhen {
   days: number[];
 }
 /** What a watched thing does to set a scene off. */
-export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding" | "sounding" | "armed" | "disarmed";
-const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung", sounding: "goes off", armed: "is set", disarmed: "is turned off" };
+export type TriggerTo = "open" | "closed" | "unlocked" | "locked" | "on" | "off" | "motion" | "ding" | "sounding" | "armed" | "disarmed" | "wet" | "dry" | "detected" | "clear" | "done" | "stuck";
+const TRIGGER_WORDS: Record<TriggerTo, string> = { open: "opens", closed: "closes", unlocked: "is unlocked", locked: "is locked", on: "is switched on", off: "is switched off", motion: "sees someone or something move", ding: "has its doorbell rung", sounding: "goes off", armed: "is set", disarmed: "is turned off", wet: "finds water", dry: "is dry again", detected: "goes off", clear: "is clear again", done: "is back on its dock", stuck: "gets stuck" };
 export const triggerWords = (to: TriggerTo): string => TRIGGER_WORDS[to] ?? "";
 /** Whether a thing can be waited on to STAY a way for a while (a door left open), not only to become it. */
-export const canHold = (to: TriggerTo): boolean => to !== "motion" && to !== "ding" && to !== "sounding";
+export const canHold = (to: TriggerTo): boolean => to !== "motion" && to !== "ding" && to !== "sounding" && to !== "detected" && to !== "stuck" && to !== "done";
 /** The choices for "has stayed that way for…", and for "turn it back after…", in minutes. */
 export const HOLD_MINUTES = [5, 10, 15, 30, 60];
 export const LAST_MINUTES = [5, 10, 15, 30, 60, 120];
@@ -153,6 +153,11 @@ export function triggerChoices(c: Control): TriggerTo[] {
     case "alarm": return ["sounding", "armed", "disarmed"];
     case "light": case "switch": return ["on", "off"];
     case "camera": return ["motion", "ding"];
+    case "valve": return ["closed", "open"];
+    case "robot": return ["done", "stuck"];
+    case "sensor":
+      if (c.on === undefined) return [];
+      return ["door", "window", "garage"].includes(c.sense) ? ["open", "closed"] : c.sense === "motion" || c.sense === "presence" ? ["motion"] : c.sense === "leak" ? ["wet", "dry"] : ["smoke", "co", "gas"].includes(c.sense) ? ["detected", "clear"] : [];
     default: return [];
   }
 }
@@ -164,6 +169,11 @@ export function triggerState(c: Control): string {
     case "alarm": return c.state === "triggered" ? "sounding" : c.state === "off" ? "disarmed" : "armed";
     case "light": case "switch": return c.on ? "on" : "off";
     case "camera": return c.event ? `${c.event.kind}@${c.event.at}` : "";
+    case "valve": return c.open ? "open" : "closed";
+    case "robot": return c.state === "docked" ? "done" : c.state === "error" ? "stuck" : c.state;
+    case "sensor":
+      if (c.on === undefined) return "";
+      return ["door", "window", "garage"].includes(c.sense) ? (c.on ? "open" : "closed") : c.sense === "motion" || c.sense === "presence" ? (c.on ? "motion" : "still") : c.sense === "leak" ? (c.on ? "wet" : "dry") : c.on ? "detected" : "clear";
     default: return "";
   }
 }
@@ -493,10 +503,10 @@ export function sceneHolds(scene: Pick<Scene, "steps">, devices: Device[]): bool
 }
 
 /** Can a scene set this control at all? Thermostats and cameras are not for scenes (yet). */
-export const sceneCan = (c: Control) => c.kind === "light" || c.kind === "switch" || c.kind === "cover" || c.kind === "lock" || c.kind === "media";
+export const sceneCan = (c: Control) => c.kind === "light" || c.kind === "switch" || c.kind === "cover" || c.kind === "lock" || c.kind === "media" || c.kind === "robot" || c.kind === "valve";
 
 /** What a scene may ask of each kind of thing. No "unlock": a scene never opens a door. */
-const FITS: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], cover: ["open", "close"], lock: ["lock"], media: ["play", "pause", "on", "off"] };
+const FITS: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], cover: ["open", "close"], lock: ["lock"], media: ["play", "pause", "on", "off"], robot: ["start", "dock"], valve: ["open", "close"] };
 export const stepFits = (step: ControlRequest, c: Control) => (FITS[c.kind] ?? []).includes(step.action);
 
 /** The step that would put this control back the way it is right now. Never an unlock: a scene must not open a door. */
@@ -512,6 +522,8 @@ export function stepNow(c: Control): ControlRequest | undefined {
     case "cover": return { id: c.id, action: c.open ? "open" : "close" };
     case "climate": return c.target === undefined ? undefined : { id: c.id, action: "target", value: c.target };
     case "lock": return c.locked ? { id: c.id, action: "lock" } : undefined;
+    case "robot": return { id: c.id, action: c.state === "working" ? "start" : "dock" };
+    case "valve": return { id: c.id, action: c.open ? "open" : "close" };
     default: return undefined;
   }
 }

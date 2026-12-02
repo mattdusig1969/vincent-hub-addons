@@ -129,6 +129,52 @@ export const BRANDS: Entry[] = [
   B("schlage", "Schlage", "security", "steps", "schlage", "You will be asked for your Schlage Home sign-in."),
   B("yale", "Yale and August", "security", "link", "yale", "Yale and August need an account link on their website."),
   B("arlo", "Arlo", "security", "none", undefined, "Arlo cameras work only through the Arlo app and account. Limited by manufacturer."),
+  // Chamberlain and LiftMaster block other apps from myQ. A small board wired to the opener (ratgdo, or Konnected's
+  // blaQ) talks to it directly over the home network, through ESPHome, which is part of Home Assistant.
+  K(B("ratgdo", "Chamberlain and LiftMaster (with ratgdo)", "security", "steps", "esphome", "Chamberlain blocks other apps from myQ, so the opener is reached through a small board wired to it: a ratgdo (about $65) or Konnected's blaQ (about $89). Fit it by its maker's guide (three wires to the opener's terminals, or a handyman or installer), set it up on your Wi-Fi with its own page, then search here: the hub usually finds it by itself. If it asks for a key, it is shown on the board's own page."), "chamberlain liftmaster myq garage opener ratgdo konnected blaq craftsman merlin"),
+  // Cleaning robots, mowers, water, energy and appliances: shown in the room they are in.
+  B("roborock", "Roborock", "other", "steps", "roborock", "You will be asked for your Roborock app email; Roborock emails a code to type here. The vacuum then answers on your home network."),
+  B("roomba", "iRobot Roomba and Braava", "other", "steps", "roomba", "The hub usually finds the robot. When asked, put it on its dock and hold its Home button for about two seconds until it chimes, then continue. Some newer models (j7 and later) need their password from the iRobot app instead."),
+  B("sharkiq", "Shark robot vacuums", "other", "steps", "sharkiq", "You will be asked for your SharkClean app email and password."),
+  B("ecovacs", "Ecovacs Deebot", "other", "steps", "ecovacs", "You will be asked for your Ecovacs app email and password. Also covers the GOAT mowers."),
+  B("rachio", "Rachio", "other", "steps", "rachio", "You will be asked for an API key: in the Rachio app open Account, then Get API Key, and copy it here."),
+  B("rainbird", "Rain Bird", "other", "steps", "rainbird", "The controller needs Rain Bird's LNK Wi-Fi module. Enter its address and the password set in the Rain Bird app."),
+  B("hydrawise", "Hunter Hydrawise", "other", "steps", "hydrawise", "You will be asked for your Hydrawise email and password."),
+  B("flo", "Flo by Moen", "other", "steps", "flo", "You will be asked for your Moen Flo app email and password. The water shut-off shows as a switch: off turns the water off."),
+  B("econet", "Rheem and Ruud EcoNet", "climate", "steps", "econet", "For EcoNet water heaters and heat pumps. You will be asked for your EcoNet app email and password."),
+  B("aosmith", "A. O. Smith", "climate", "steps", "aosmith", "For water heaters in the A. O. Smith app (iCOMM). You will be asked for that app's email and password."),
+  B("vesync", "Levoit (VeSync)", "climate", "steps", "vesync", "For Levoit air purifiers, humidifiers and fans set up in the VeSync app. You will be asked for that app's email and password."),
+  B("screenlogic", "Pentair ScreenLogic", "other", "steps", "screenlogic", "The ScreenLogic adapter must be on your home network. The hub usually finds it by itself."),
+  B("omnilogic", "Hayward OmniLogic", "other", "steps", "omnilogic", "You will be asked for your Hayward OmniLogic email and password."),
+  B("iaqualink", "Jandy iAquaLink", "other", "steps", "iaqualink", "You will be asked for your iAquaLink app email and password."),
+  B("powerwall", "Tesla Powerwall", "other", "steps", "powerwall", "Enter the Gateway's address and its password (the last five letters of the Gateway's password sticker, or the one you set). Powerwall 3 shows less."),
+  B("tesla_wall_connector", "Tesla Wall Connector", "other", "steps", "tesla_wall_connector", "The Wall Connector must be on your Wi-Fi; enter its address. It reports charging; it does not start or stop it."),
+  B("enphase", "Enphase", "other", "steps", "enphase_envoy", "The hub usually finds the Envoy. Newer Envoys ask for your Enphase Enlighten email and password."),
+  B("solaredge", "SolarEdge", "other", "steps", "solaredge", "You will be asked for your site number and an API key from the SolarEdge monitoring website (Admin, Site Access)."),
+  B("sense", "Sense", "other", "steps", "sense", "You will be asked for your Sense app email and password."),
+  B("lg_thinq", "LG ThinQ appliances", "other", "steps", "lg_thinq", "For LG washers, dryers, fridges, dishwashers and air conditioners in the ThinQ app. You will be asked for a personal access token: sign in at connect-pat.lgthinq.com, make one, and copy it here."),
+  B("whirlpool", "Whirlpool, Maytag and KitchenAid", "other", "steps", "whirlpool", "You will be asked for the email and password of the Whirlpool, Maytag or KitchenAid app."),
+  B("airthings", "Airthings", "climate", "steps", "airthings", "For Airthings air-quality monitors with a hub. You will be asked for an API client ID and secret, made on the Airthings dashboard under Integrations."),
+  // Lights, shades and fans the coverage review found missing.
+  B("cync", "GE Cync", "lights", "steps", "cync", "You will be asked for your Cync app email; Cync sends a code to type here. Lights only."),
+  B("powerview", "Hunter Douglas PowerView", "other", "steps", "hunterdouglas_powerview", "The PowerView hub or gateway must be on your home network. The hub usually finds it by itself."),
+  B("somfy", "Somfy TaHoma", "other", "steps", "overkiz", "You will be asked for your Somfy TaHoma app email and password. Shades on older radio motors open and close but do not report where they are."),
+  B("mylink", "Somfy myLink", "other", "steps", "somfy_mylink", "Enter the myLink's address and its System ID, shown in the myLink app under Integration."),
+  B("bond", "Bond Bridge", "other", "steps", "bond", "For ceiling fans and shades with a remote, taught to a Bond Bridge. The hub usually finds the bridge; you will be asked for its token, shown in the Bond app under the bridge's settings."),
+  B("baf", "Big Ass Fans", "other", "steps", "baf", "Haiku and other fans with firmware 3.0 or newer. The hub usually finds them by itself."),
+  B("velux", "Velux", "other", "steps", "velux", "Needs the Velux KLF 200 gateway on your network. Enter its address and the password on its sticker."),
+  B("control4", "Control4", "lights", "steps", "control4", "For homes with a Control4 controller (OS 3.0 or newer). You will be asked for your Control4 customer account email and password. Lights, shades, thermostats and some players come through."),
+  B("harmony", "Logitech Harmony", "media", "steps", "harmony", "For a Harmony Hub. The hub usually finds it. Its activities show as switches: on starts the activity."),
+  // Climate.
+  B("mitsubishi", "Mitsubishi Electric (Kumo Cloud)", "climate", "steps", "mitsubishi_comfort", "For mini-splits with a Wi-Fi adapter set up in the Kumo Cloud or Comfort app. You will be asked for that app's email and password once; after that the hub talks to the units at home."),
+  B("midea", "Midea", "climate", "steps", "midea", "For Midea air conditioners and dehumidifiers, and the brands made by Midea. The hub usually finds them; you may be asked for your Midea app sign-in once."),
+  B("daikin", "Daikin", "climate", "steps", "daikin", "For Daikin units with the older Wi-Fi adapter. The hub usually finds them by itself. Units only in the newer Onecta app cannot be added yet."),
+  B("nexia", "Trane, American Standard (Nexia)", "climate", "steps", "nexia", "You will be asked for the email and password of the Trane Home, American Standard Home or Nexia app."),
+  B("fujitsu", "Fujitsu (FGLair)", "climate", "steps", "fujitsu_fglair", "You will be asked for your FGLair app email and password."),
+  B("venstar", "Venstar", "climate", "steps", "venstar", "On the thermostat, turn on Local API under its Wi-Fi settings, then enter its address."),
+  // Garage and alarms.
+  B("tailwind", "Tailwind", "security", "steps", "tailwind", "Enter the Tailwind's address and its six-digit Local Control Key, made at web.gotailwind.com."),
+  K(B("elk", "Elk M1", "security", "steps", "elkm1", "For an Elk M1 panel with the M1XEP network module. The hub usually finds it; you will be asked for a user code."), "elk m1 alarm"),
   // Alarms. Most installed by a security company run through Alarm.com, whatever the panel's make (Qolsys, 2GIG, Honeywell, DSC).
   K(B("alarmcom", "Alarm.com", "security", "steps", "alarmdotcom", ALARM_SIGNIN), "alarm.com alarmcom alarm security system panel qolsys 2gig powered by"),
   K(B("adt", "ADT", "security", "steps", "alarmdotcom", `For ADT Control (the ADT Control app). ${ALARM_SIGNIN} ADT Pulse and ADT+ cannot be added yet.`), "adt control alarm"),
@@ -250,18 +296,47 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
   from_smartthings: ["Requires a code from the SmartThings app"],
   matter: ["Requires the device's Matter code"],
   homekit: ["Requires the eight-digit HomeKit code on the device"],
+  ratgdo: ["Requires a ratgdo or blaQ board fitted to the opener", "yes", undefined, "The board does what myQ does: open, close, the light, and whether the door is open. It works without the internet."],
 };
+/** How much adding it asks of the household. A brand not listed is easy (found by itself, a button, a code on the screen or a sign-in). */
+const STEPS = "roomba rainbird powerwall tesla_wall_connector enphase elk govee kasa yeelight aqara switchbot leviton meross amazon_plug eufy nest_thermostat ecobee philips_tv panasonic_tv lg_old epson jvc anthem arcam russound lg_soundbar madvr reolink ps4 ps5 tuya homekit matter from_apple from_google from_alexa from_smartthings";
+const ADVANCED = "ratgdo rachio solaredge lg_thinq airthings mylink bond velux venstar tailwind fire_tv unifi sensibo onvif eufy_camera camera_stream pjlink";
+const SETUP = new Map<string, Brand["setup"]>([...STEPS.split(" ").map((id) => [id, "steps"] as const), ...ADVANCED.split(" ").map((id) => [id, "advanced"] as const)]);
+/** Product and company names people search by, beside the brand's own name. */
+const AKA: Record<string, string> = {
+  hue: "philips signify bridge bulbs", kasa: "tp-link tplink tapo plug", lutron: "caseta caséta radiora ra2 ra3 homeworks dimmer pico", wiz: "philips wiz",
+  amazon_echo: "alexa echo dot show studio amazon speaker", amazon_plug: "amazon basics", cast: "google nest home mini hub audio chromecast google tv streamer speaker display",
+  android_tv: "google tv android tcl hisense nvidia shield sony bravia philips", sony_tv: "bravia sony", samsung_tv: "samsung tizen frame", lg_tv: "lg oled webos", vizio: "vizio smartcast",
+  roku: "roku tv tcl hisense streaming stick", apple_tv: "apple tv 4k", fire_tv: "amazon fire tv stick cube firestick", denon: "denon marantz receiver avr", heos: "denon home marantz",
+  yamaha: "yamaha musiccast receiver", onkyo: "onkyo pioneer integra receiver", sony_audio: "sony soundbar receiver ht", bose: "bose soundtouch", bang: "b&o beosound beolab bang olufsen",
+  linkplay: "arylic audio pro ieast dayton", sonos: "sonos era arc beam ray move roam sub five amp port ace", nest_thermostat: "google nest learning thermostat",
+  nest: "google nest cam doorbell", ecobee: "ecobee smart thermostat premium enhanced", honeywell: "honeywell resideo total connect comfort", ring: "ring doorbell camera chime amazon",
+  reolink: "reolink nvr doorbell", unifi: "ubiquiti unifi protect g4 g5", blink: "blink amazon camera", schlage: "schlage encode lock", yale: "yale august lock",
+  tuya: "smart life gosund teckin treatlife aubess moes zemismart nedis lsc globe geeni merkury feit", govee: "govee light strip", nanoleaf: "nanoleaf shapes canvas lines",
+  shelly: "shelly relay plug", meross: "meross plug garage", aqara: "aqara sensor hub", switchbot: "switchbot curtain bot hub", leviton: "leviton decora", ps5: "playstation sony ps5", ps4: "playstation sony ps4",
+  xbox: "microsoft xbox", switch: "nintendo switch", matter: "matter thread badge", homekit: "homekit apple home", from_apple: "apple home homekit", from_google: "google home", from_alexa: "alexa amazon",
+};
+/** Something to buy or fit before the brand can be added, said up front. */
+const REQUIRES: Record<string, string> = {
+  hue: "A Hue Bridge", lutron: "A Lutron Smart Hub", aqara: "An Aqara hub", switchbot: "A SwitchBot hub, for most of its products", ratgdo: "A ratgdo or Konnected blaQ board, wired to the opener",
+};
+/** The parts the hub fetches from the community rather than Home Assistant's own (custom.ts): judged by how widely used and kept up they are. */
+export const COMMUNITY: Record<string, { repo: string }> = { alexa_media: { repo: "alandtse/alexa_media_player" }, alarmdotcom: { repo: "pyalarmdotcom/alarmdotcom" } };
+
 const BY_HOW: Record<Brand["how"], [string, Brand["fit"]]> = {
   search: ["Nothing to type: the hub searches", "yes"], steps: ["Requires a few details from the maker's app", "yes"], matter: ["Requires a Matter code", "yes"],
   link: ["Needs an account link on the maker's website", "no"], none: ["Works only in the maker's own app", "no"],
 };
 
-export const brandList = (): Brand[] => BRANDS.map(({ driver: _driver, ...b }) => {
+export const brandList = (): Brand[] => BRANDS.map(({ driver, ...b }) => {
   const [needs, fit, models, how] = EXPECT[b.id] ?? [];
   const f = fit ?? BY_HOW[b.how][1];
   // One paragraph for the brand's page: everything that works is told by its tips; anything narrower by which models, then how.
   const about = f === "yes" || !models ? b.tips : [models, how].filter(Boolean).join(" ");
-  return { ...b, needs: needs ?? BY_HOW[b.how][0], fit: f, about, ...(models ? { models } : {}) };
+  const can = b.how !== "link" && b.how !== "none";
+  const aka = [b.aka, AKA[b.id]].filter(Boolean).join(" ");
+  const requires = REQUIRES[b.id];
+  return { ...b, ...(aka ? { aka } : {}), ...(requires ? { requires } : {}), needs: needs ?? BY_HOW[b.how][0], fit: f, about, ...(models ? { models } : {}), ...(can ? { setup: SETUP.get(b.id) ?? "easy", source: driver && COMMUNITY[driver] ? "community" as const : "built-in" as const } : {}) };
 });
 export const brand = (id: string): Entry | undefined => BRANDS.find((b) => b.id === id);
 
