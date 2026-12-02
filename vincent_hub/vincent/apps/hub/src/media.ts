@@ -171,6 +171,30 @@ export class Media {
     return this.music.search(q, p.integration === "sonos" ? ["spotify"] : []);
   }
 
+  /**
+   * Amazon Music has no catalogue an Echo can be browsed for, so a search is answered from Apple's public music catalogue
+   * (free, no sign-in): artists, songs and albums with their covers. Tapping one asks the Echo for exactly that, by name.
+   */
+  async amazonSearch(q: string): Promise<MediaGroup[]> {
+    const look = async (entity: string, limit: number): Promise<any[]> => {
+      const r = await fetch(`https://itunes.apple.com/search?media=music&entity=${entity}&limit=${limit}&term=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(8000) });
+      return r.ok ? (((await r.json()) as { results?: any[] }).results ?? []) : [];
+    };
+    const [songs, albums] = await Promise.all([look("song", 25), look("album", 12)]);
+    const art = (x: any) => (typeof x?.artworkUrl100 === "string" ? x.artworkUrl100.replace(/\/\d+x\d+bb\./, "/300x300bb.") : undefined);
+    // Asked out loud to Alexa: catalogue extras ("(From …)", "[Deluxe]", "(Remastered 2011)") only make a match harder.
+    const plain = (t: unknown) => String(t ?? "").replace(/\s*[([](?:from |feat\.|with |bonus|deluxe|remaster|expanded|edition|live|explicit)[^)\]]*[)\]]/gi, "").replace(/\s+/g, " ").trim();
+    const seen = new Set<string>(), artists: MediaItem[] = [];
+    for (const x of [...songs, ...albums]) {
+      const name = String(x.artistName ?? ""); if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      artists.push({ kind: "amazon", id: name, title: name, subtitle: "Artist", art: art(x) });
+    }
+    const songItems = songs.slice(0, 12).map((x): MediaItem => ({ kind: "amazon", id: `${plain(x.trackName)} by ${x.artistName}`, title: String(x.trackName), subtitle: String(x.artistName), art: art(x) }));
+    const albumItems = albums.map((x): MediaItem => ({ kind: "amazon", id: `the album ${plain(x.collectionName)} by ${x.artistName}`, title: String(x.collectionName), subtitle: String(x.artistName), art: art(x) }));
+    return [{ label: "Artists", items: artists.slice(0, 6) }, { label: "Songs", items: songItems }, { label: "Albums", items: albumItems }].filter((g) => g.items.length);
+  }
+
   /** Home Assistant plays radio through its own radio integration, which every new hub has. */
   private async hasRadio(): Promise<boolean> {
     if (!this.radioReady || Date.now() - this.radioReady.at > 60_000) this.radioReady = { at: Date.now(), ok: await this.ha.has("radio_browser").catch(() => false) };

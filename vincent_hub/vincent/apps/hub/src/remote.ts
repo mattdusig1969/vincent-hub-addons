@@ -21,7 +21,9 @@ import { Mqtt, type MqttOptions } from "./mqtt.ts";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What may be done from away, by kind. The service has its own list of verbs; this is the one that counts.
-// Never from away: unlocking, turning an alarm off, opening a garage door or gate, a TV remote's keys, robots and valves.
+// Unlocking, turning an alarm off and opening a garage door or gate are allowed only when the person confirmed them on
+// the phone (the command carries that mark, and the service will not send these without it). Never from away: a TV
+// remote's keys, robots and valves.
 
 export function remoteActions(c: Control): Action[] {
   switch (c.kind) {
@@ -29,16 +31,15 @@ export function remoteActions(c: Control): Action[] {
     case "switch": return ["on", "off"];
     case "media": return ["play", "pause", "volume", "louder", "quieter", "mute", "next", "previous", "on", "off"];
     case "climate": return ["target", "low", "high", "mode"];
-    case "lock": return ["lock"];
-    case "alarm": return c.needsCode ? [] : ["arm"];
-    case "cover": return c.door ? ["close"] : ["open", "close"];
+    case "lock": return ["lock", "unlock"];
+    case "alarm": return ["arm", "disarm"];
+    case "cover": return ["open", "close"];
     default: return [];
   }
 }
-const REASON: Record<string, string> = {
-  unlock: "Unlocking is not available away from home.", disarm: "Turning the alarm off is not available away from home.",
-  open: "Opening a garage door or gate is not available away from home.", key: "The TV remote only works at home.",
-};
+const REASON: Record<string, string> = { key: "The TV remote only works at home." };
+/** Lets someone in or stops the alarm watching: needs the person's confirmation on the phone. */
+export const needsConfirm = (c: Control, action: string): boolean => action === "unlock" || action === "disarm" || (action === "open" && c.kind === "cover" && !!c.door);
 
 /** What a phone away from home is shown for one control: a small value, never more than the screen needs. */
 export function valueOf(c: Control): unknown {
@@ -56,7 +57,7 @@ export function valueOf(c: Control): unknown {
 }
 
 /** The catalog the service shows phones: names, kinds, rooms and what may be done from away. Added devices only. */
-export function catalogOf(devices: Device[], rooms: { id: string; name: string }[]): { rooms: { id: string; name: string }[]; controls: { id: string; name: string; kind: string; rooms: string[]; can: string[]; modes?: string[] }[] } {
+export function catalogOf(devices: Device[], rooms: { id: string; name: string }[]): { rooms: { id: string; name: string }[]; controls: { id: string; name: string; kind: string; rooms: string[]; can: string[]; modes?: string[]; door?: boolean; code?: boolean }[] } {
   const controls = [];
   for (const d of devices) {
     if (d.status !== "added") continue;
@@ -64,7 +65,7 @@ export function catalogOf(devices: Device[], rooms: { id: string; name: string }
       const can = remoteActions(c);
       if (!can.length && valueOf(c) === undefined) continue;
       const name = c.name === d.name || d.controls.length === 1 ? d.name : `${d.name} ${c.name}`;
-      controls.push({ id: c.id, name, kind: c.kind, rooms: d.rooms, can, ...(c.kind === "climate" && c.modes ? { modes: c.modes } : c.kind === "alarm" ? { modes: c.modes } : {}) });
+      controls.push({ id: c.id, name, kind: c.kind, rooms: d.rooms, can, ...(c.kind === "climate" && c.modes ? { modes: c.modes } : c.kind === "alarm" ? { modes: c.modes } : {}), ...(c.kind === "cover" && c.door ? { door: true } : {}), ...(c.kind === "alarm" && c.needsCode ? { code: true } : {}) });
     }
   }
   return { rooms: rooms.map((r) => ({ id: r.id, name: r.name })), controls };
@@ -73,7 +74,7 @@ export function catalogOf(devices: Device[], rooms: { id: string; name: string }
 // ---------------------------------------------------------------------------------------------------------------------
 // A command as it arrives, checked.
 
-export interface Command { schemaVersion: number; env: string; hub: string; commandId: string; device: string; issuedAt: string; expiresAt: string; action: string; target: string; args: { action: string; value?: number; mode?: string; rgb?: number; kelvin?: number } }
+export interface Command { schemaVersion: number; env: string; hub: string; commandId: string; device: string; issuedAt: string; expiresAt: string; action: string; target: string; args: { action: string; value?: number; mode?: string; rgb?: number; kelvin?: number; confirmed?: boolean; code?: string } }
 export function parseCommand(payload: Buffer | string, expect: { env: string; hub: string }): { ok: true; cmd: Command } | { ok: false; why: string; id?: string; device?: string } {
   let m: any;
   try { m = JSON.parse(String(payload)); } catch { return { ok: false, why: "not JSON" }; }
@@ -376,12 +377,15 @@ export class Remote {
     const rule = ruleFor(c.kind);
     if (rule && phone.deny.includes(rule)) return done("failed", { error: "This phone is not allowed to control that. The home's owner can change it in Settings." });
     if (!c.available) return done("failed", { error: `${d.name} is not responding.` });
+    if (needsConfirm(c, action) && cmd.args.confirmed !== true) return done("failed", { error: "That needs confirming on the phone first." });
+    const code = typeof cmd.args.code === "string" && /^[0-9]{4,8}$/.test(cmd.args.code) ? cmd.args.code : undefined;
+    if (c.kind === "alarm" && c.needsCode && !code) return done("failed", { error: "The alarm wants its code for that." });
     if (action === "arm" && !(c.kind === "alarm" && c.modes.includes(cmd.args.mode as never))) return done("failed", { error: "The alarm cannot be set that way." });
     if (action === "mode" && c.kind === "climate" && c.modes && !c.modes.includes(String(cmd.args.mode))) return done("failed", { error: "That thermostat has no such mode." });
 
     this.report({ id: cmd.commandId, device: cmd.device, state: "executing", at: at() });
     try {
-      await this.d.control({ id: c.id, action, ...(cmd.args.value !== undefined ? { value: cmd.args.value } : {}), ...(cmd.args.mode ? { mode: cmd.args.mode } : {}), ...(cmd.args.rgb !== undefined ? { rgb: cmd.args.rgb } : {}), ...(cmd.args.kelvin !== undefined ? { kelvin: cmd.args.kelvin } : {}) });
+      await this.d.control({ id: c.id, action, ...(cmd.args.value !== undefined ? { value: cmd.args.value } : {}), ...(cmd.args.mode ? { mode: cmd.args.mode } : {}), ...(cmd.args.rgb !== undefined ? { rgb: cmd.args.rgb } : {}), ...(cmd.args.kelvin !== undefined ? { kelvin: cmd.args.kelvin } : {}), ...(code ? { code } : {}) });
     } catch (e) {
       return done("failed", { error: `${d.name} did not take it: ${String((e as Error).message).slice(0, 120)}` });
     }

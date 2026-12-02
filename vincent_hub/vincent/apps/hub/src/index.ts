@@ -927,12 +927,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return json(res, 200, { ok: true });
   }
   if (m === "GET" && path === "/api/music") return json(res, 200, await media.music.status());
-  const med = /^\/api\/media\/([^/]+)\/(sources|play|siriusxm|group|music|musicsearch)$/.exec(path);
+  const med = /^\/api\/media\/([^/]+)\/(sources|play|siriusxm|group|music|musicsearch|amazonsearch)$/.exec(path);
   if (med && m === "POST" && barred("media")) return json(res, 403, { code: "rule", error: barred("media") });
   if (med && m === "POST" && med[2] === "group") { await media.group(med[1], (await body(req)).members); return json(res, 200, { ok: true }); }
   if (med && m === "GET" && med[2] === "siriusxm") return json(res, 200, { groups: await media.siriusxm(med[1]) });
   if (med && m === "GET" && med[2] === "sources") return json(res, 200, await media.sources(med[1]));
   if (med && m === "GET" && med[2] === "music") return json(res, 200, { items: await media.musicBrowse(med[1], (new URL(req.url ?? "/", "http://hub").searchParams.get("id") ?? "").slice(0, 500)) });
+  if (med && m === "GET" && med[2] === "amazonsearch") {
+    const q = (new URL(req.url ?? "/", "http://hub").searchParams.get("q") ?? "").trim().slice(0, 80);
+    return json(res, 200, { groups: q.length < 2 ? [] : await media.amazonSearch(q).catch(() => []) });
+  }
   if (med && m === "GET" && med[2] === "musicsearch") {
     const q = (new URL(req.url ?? "/", "http://hub").searchParams.get("q") ?? "").trim().slice(0, 80);
     return json(res, 200, { groups: q.length < 2 ? [] : await media.musicSearch(med[1], q) });

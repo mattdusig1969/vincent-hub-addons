@@ -571,7 +571,7 @@ export const RULES = [
   { id: "announce", name: "Announcements to other rooms", kinds: [] },
   { id: "call", name: "Video calls between rooms", kinds: [] },
   { id: "talk", name: "Talking to the host", kinds: [] },
-  /** Away from home, through Vincent's service: lights, music, thermostats, locking and closing (never unlocking or opening a door). */
+  /** Away from home, through Vincent's service. Unlocking, opening a garage door and turning the alarm off ask the person to confirm first. */
   { id: "remote", name: "Control from away", kinds: [] },
 ] as const;
 export type RuleId = (typeof RULES)[number]["id"];
