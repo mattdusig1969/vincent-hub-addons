@@ -9,7 +9,7 @@ import type { HA, HaState } from "./ha.ts";
 import { store } from "./store.ts";
 import { learnTv, tvAnswers, tvElsewhere, wakeTv } from "./tvpower.ts";
 import { MUSIC } from "./music.ts";
-import type { AddResult, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
+import type { AddResult, AlarmZone, Category, Control, ControlRequest, Device, Needs } from "../../../packages/core/src/index.ts";
 import { CLIMATE_MODES } from "../../../packages/core/src/index.ts";
 
 /** Home Assistant's names for a thermostat's modes, and ours. */
@@ -58,7 +58,7 @@ const REMOTE_WORDS: Record<string, Record<string, string>> = {
 interface Snapshot {
   devices: Device[];
   /** control id -> entity id + the device that owns it */
-  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string }>;
+  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string; /** For an alarm: its sensors (each a device of its own, from the same sign-in), with their bypass and trouble flags. */ zones?: Zone[] }>;
   /** entity id -> control id, for naming the other players in a group */
   byEntity: Map<string, string>;
   /** device id -> waiting flow */
@@ -67,6 +67,9 @@ interface Snapshot {
 
 /** What an Echo was last asked to play, and the song it was reporting just before: see the media control below. */
 const asked = new Map<string, { title: string; from: string; was: string; at: number }>();
+interface Zone { name: string; main: string; bypass?: string; trouble?: string }
+const ZONE_KIND: Record<string, AlarmZone["kind"]> = { door: "door", garage_door: "door", opening: "door", window: "window", motion: "motion", occupancy: "motion", presence: "motion", smoke: "smoke", carbon_monoxide: "smoke", gas: "smoke", moisture: "water" };
+
 export function askedToPlay(entityId: string, title: string, from: string, was: string): void { asked.set(entityId, { title, from, was, at: Date.now() }); }
 
 export class Devices {
@@ -94,7 +97,7 @@ export class Devices {
         const ref = this.snap!.controls.get(c.id)!;
         // A control named after its device follows the household's name for that device.
         const own = ref.name ?? (ref.name = c.name);
-        const now = project(c.id, own === d.makerName ? d.name : own, ref.domain, this.ha.states.get(ref.entityId), ref.integration, this.snap!.byEntity, !!ref.remote);
+        const now = project(c.id, own === d.makerName ? d.name : own, ref.domain, this.ha.states.get(ref.entityId), ref.integration, this.snap!.byEntity, !!ref.remote, ref.zones, (e) => this.ha.states.get(e));
         if (now.kind === "camera") now.event = this.lastEvent(ref);
         return now;
       });
@@ -166,7 +169,24 @@ export class Devices {
         // A TV box's remote is an entity of its own beside the player; its keys are sent there.
         const remote = domain === "media_player" && REMOTE_WORDS[integration] ? ents.find((x: any) => x.device_id === d.id && !x.disabled_by && String(x.entity_id).startsWith("remote."))?.entity_id as string | undefined : undefined;
         const wakes = domain === "media_player" && integration === "webostv";
-        snap.controls.set(e.id, { entityId: e.entity_id, deviceId: d.id, domain, integration, host, ...(remote ? { remote } : {}), ...(maTwin.has(e.entity_id) ? { ma: maTwin.get(e.entity_id) } : {}),
+        // An alarm's sensors are devices of their own from the same sign-in: each one's state, and its "bypassed" and "malfunction" beside it.
+        const zones = domain === "alarm_control_panel" ? (() => {
+          const from = new Set(d.config_entries as string[]);
+          const bin = ents.filter((x: any) => !x.disabled_by && x.device_id && x.device_id !== d.id && from.has(x.config_entry_id) && String(x.entity_id).startsWith("binary_sensor."));
+          const by = new Map<string, any[]>();
+          for (const x of bin) by.set(x.device_id, [...(by.get(x.device_id) ?? []), x]);
+          const out: Zone[] = [];
+          for (const [dev, list] of by) {
+            const main = list.find((x) => !x.entity_category);
+            if (!main) continue;
+            const bypass = list.find((x) => x !== main && (/bypass/i.test(String(x.unique_id)) || /^bypassed$/i.test(String(x.original_name ?? ""))));
+            const trouble = list.find((x) => x !== main && (/malfunction/i.test(String(x.unique_id)) || x.original_device_class === "problem"));
+            const sd = devs.find((x: any) => x.id === dev);
+            out.push({ name: String(sd?.name_by_user || sd?.name || main.name || main.original_name || "Sensor"), main: main.entity_id, ...(bypass ? { bypass: bypass.entity_id } : {}), ...(trouble ? { trouble: trouble.entity_id } : {}) });
+          }
+          return out.sort((a, b) => a.name.localeCompare(b.name));
+        })() : undefined;
+        snap.controls.set(e.id, { entityId: e.entity_id, deviceId: d.id, domain, integration, host, ...(zones?.length ? { zones } : {}), ...(remote ? { remote } : {}), ...(maTwin.has(e.entity_id) ? { ma: maTwin.get(e.entity_id) } : {}),
           ...(domain === "media_player" && integration === "apple_tv" ? { box: (d.config_entries as string[]).find((id) => entryDomain.get(id) === "apple_tv") } : {}),
           ...(wakes ? { entry: (d.config_entries as string[]).find((id) => entryDomain.get(id) === "webostv"), mac: ((d.connections ?? []) as [string, string][]).find((c) => c[0] === "mac")?.[1] } : {}),
           ...(beside.length ? { events: beside.filter((x: string) => /^event\..*_(ding|motion)$/.test(x)), activity: beside.find((x: string) => /^sensor\..*_last_activity$/.test(x)) } : {}) });
@@ -182,12 +202,14 @@ export class Devices {
       const madeBy = integration === "generic" ? (at && this.makerAt?.(at.slice(1).join("."))) || "" : "";
       const plain = integration === "generic" && (at || !own) ? `${madeBy || "Stream"} camera` : "";
       // A TV that names itself after its model number ("LG webOS TV 65UT8000AUA.BUSDLJM") is "LG TV" to a household.
-      const tv = !d.name_by_user && /\b(webos|bravia|tizen|smart)?\s*tv\b/i.test(own) && /\d{2,}[a-z]|[a-z]\d{3,}/i.test(own) ? `${String(d.manufacturer || "").split(/[ ,]/)[0] || ""} TV`.trim() : "";
+      // An Alarm.com panel comes as "Partition 1": to a household it is the alarm.
+      const alarm = !d.name_by_user && integration === "alarmdotcom" && /^partition\b/i.test(own) ? "Alarm" : "";
+      const tv = !alarm && !d.name_by_user && /\b(webos|bravia|tizen|smart)?\s*tv\b/i.test(own) && /\d{2,}[a-z]|[a-z]\d{3,}/i.test(own) ? `${String(d.manufacturer || "").split(/[ ,]/)[0] || ""} TV`.trim() : "";
       snap.devices.push({
         id: d.id,
-        name: plain || tv || d.name_by_user || d.name || d.model || "Unnamed device",
-        makerName: plain || tv || d.name_by_user || d.name || d.model || "Unnamed device",
-        maker: madeBy || (integration === "generic" ? "Camera" : d.manufacturer || titled(integration)),
+        name: plain || alarm || tv || d.name_by_user || d.name || d.model || "Unnamed device",
+        makerName: plain || alarm || tv || d.name_by_user || d.name || d.model || "Unnamed device",
+        maker: madeBy || (integration === "generic" ? "Camera" : (MAKER[integration] && String(d.manufacturer ?? "").replace(/\W/g, "").toLowerCase() === integration.replace(/_/g, "") ? MAKER[integration] : d.manufacturer || MAKER[integration] || titled(integration))),
         model: d.model || "",
         category: best!.category,
         status: "found",
@@ -208,7 +230,7 @@ export class Devices {
         id,
         name: f.context?.title_placeholders?.name || titled(f.handler),
         makerName: f.context?.title_placeholders?.name || titled(f.handler),
-        maker: titled(f.handler),
+        maker: MAKER[f.handler] || titled(f.handler),
         model: "",
         category: BY_INTEGRATION[f.handler] ?? "other",
         status: "found",
@@ -574,12 +596,12 @@ export class Devices {
   /** Does this entity belong to a device the app shows? Decides whether a change is worth a push. */
   shown(entityId: string): boolean {
     if (!this.snap) return false;
-    for (const ref of this.snap.controls.values()) if (ref.entityId === entityId || ref.activity === entityId || ref.events?.includes(entityId)) return true;
+    for (const ref of this.snap.controls.values()) if (ref.entityId === entityId || ref.activity === entityId || ref.events?.includes(entityId) || ref.zones?.some((z) => z.main === entityId || z.bypass === entityId || z.trouble === entityId)) return true;
     return false;
   }
 }
 
-function project(id: string, name: string, domain: string, s: HaState | undefined, integration: string, byEntity: Map<string, string>, remote = false): Control {
+function project(id: string, name: string, domain: string, s: HaState | undefined, integration: string, byEntity: Map<string, string>, remote = false, zoneRefs?: Zone[], get?: (entityId: string) => HaState | undefined): Control {
   const a = s?.attributes ?? {};
   const base = { id, name, available: !!s && s.state !== "unavailable" && s.state !== "unknown", changed: s?.last_changed };
   switch (KIND[domain].kind) {
@@ -645,7 +667,14 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const modes = ([[1, "home"], [2, "away"], [4, "night"]] as const).filter(([b]) => (f & b) === b).map(([, m]) => m);
       const st = String(s?.state ?? "");
       const state = ({ disarmed: "off", armed_home: "home", armed_away: "away", armed_night: "night", armed_vacation: "away", armed_custom_bypass: "home", arming: "arming", disarming: "arming", pending: "pending", triggered: "triggered" } as Record<string, Extract<Control, { kind: "alarm" }>["state"]>)[st] ?? "off";
-      return { ...base, kind: "alarm", state, modes: modes.length ? [...modes] : ["home", "away"], ...(a.code_format ? { needsCode: true, ...(a.code_arm_required ? { armCode: true } : {}) } : {}) };
+      const zones: AlarmZone[] = (zoneRefs ?? []).map((z) => {
+        const m = get?.(z.main);
+        return { name: z.name, kind: ZONE_KIND[String(m?.attributes?.device_class ?? "")] ?? "other", open: m?.state === "on",
+          ...(z.bypass && get?.(z.bypass)?.state === "on" ? { bypassed: true } : {}), ...(z.trouble && get?.(z.trouble)?.state === "on" ? { trouble: true } : {}),
+          ...(!m || m.state === "unavailable" ? { offline: true } : {}) };
+      });
+      const ready = !zones.some((z) => (z.kind === "door" || z.kind === "window") && z.open && !z.bypassed);
+      return { ...base, kind: "alarm", state, modes: modes.length ? [...modes] : ["home", "away"], ...(a.code_format ? { needsCode: true, ...(a.code_arm_required ? { armCode: true } : {}) } : {}), ...(zones.length ? { zones, ready } : {}) };
     }
     case "cover": return { ...base, kind: "cover", open: s?.state !== "closed", door: ["garage", "door", "gate"].includes(String(a.device_class ?? "")) };
     // Feature 2 = it can stream. A sleeping battery camera says "idle", never "unavailable".
@@ -660,6 +689,8 @@ const canGroup = (a: Record<string, any>) => (Number(a.supported_features ?? 0) 
 
 const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 const clamp = (v: number | undefined, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number(v ?? lo)));
+/** Makers whose Home Assistant name is not how anyone writes them. */
+const MAKER: Record<string, string> = { alarmdotcom: "Alarm.com", totalconnect: "Total Connect", alexa_media: "Amazon" };
 const titled = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 /** The colour or white a request asks a light for, in Home Assistant's words. Nothing when it asks for neither. */

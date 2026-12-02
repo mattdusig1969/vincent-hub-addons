@@ -115,6 +115,10 @@ export type Control =
       modes: ("home" | "away" | "night")[];
       /** True when the panel wants its code to be turned off (and `armCode` to be set). */
       needsCode?: boolean; armCode?: boolean;
+      /** Its sensors: each door, window and motion detector, and whether it is open (or seeing movement) now. */
+      zones?: AlarmZone[];
+      /** False when a door or window is open and not bypassed: the panel will not set until it is shut or bypassed. */
+      ready?: boolean;
     })
   | (ControlBase & { kind: "cover"; open: boolean; /** A way into the house (a garage door, a door, a gate), as against a shade or a blind. */ door?: boolean })
   | (ControlBase & {
@@ -126,6 +130,9 @@ export type Control =
       /** The last time it saw motion or its button was pressed. */
       event?: { at: string; kind: "motion" | "ding" };
     });
+
+/** One of an alarm's sensors. `open` = a door or window open, or a motion detector seeing movement. */
+export interface AlarmZone { name: string; kind: "door" | "window" | "motion" | "smoke" | "water" | "other"; open: boolean; bypassed?: boolean; trouble?: boolean; offline?: boolean }
 
 export type Action =
   | "on" | "off" | "brightness" | "color" | "white"
@@ -390,6 +397,8 @@ export interface Step {
   brought?: string[];
   /** With `done`: the maker's name ("Ring"). */
   maker?: string;
+  /** With `form`: a second way on, shown as a link under the form ("Didn't get it? Send another code"); sends these answers. */
+  again?: { label: string; values: Record<string, unknown> };
 }
 
 /** One line of "where does each of these live": add it or leave it out, and its rooms. */

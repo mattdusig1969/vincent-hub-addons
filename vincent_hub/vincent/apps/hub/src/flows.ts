@@ -81,8 +81,8 @@ const TUYA_WHY: Record<string, string> = {
 const STEPS: Record<string, Record<string, { title: string; text: string; picture?: string }>> = {
   alarmdotcom: {
     user: { title: "Sign in to Alarm.com", text: "Use the username and password from the Alarm.com app, or from your security company's app if it says \"powered by Alarm.com\"." },
-    otp_select_method: { title: "Check it is you", text: "Alarm.com sends a one-time code. Choose where it should go." },
-    otp_submit: { title: "Type the code", text: "Alarm.com has sent a code. Type it here; if it has not come, switch on Send me another code and continue." },
+    otp_select_method: { title: "Check it is you", text: "Alarm.com sends a code to check it is you. Choose where it goes." },
+    otp_submit: { title: "Type the code", text: "Alarm.com has sent you a code. It shows above the keyboard when it arrives: tap it, or type it." },
     otp_app_submit: { title: "Code from your authenticator app", text: "Open the authenticator app linked to your Alarm.com account and type the code it shows now." },
   },
   webostv: { pairing: { title: "Say yes on the TV", text: "Tap Continue, then look at the TV. It asks whether Vincent may connect: choose Yes with the TV's remote. Nothing to type." } },
@@ -92,6 +92,8 @@ const STEPS: Record<string, Record<string, { title: string; text: string; pictur
   },
 };
 /** Questions a household cannot answer and need not: left out, the maker's default stands. */
+/** A maker's words for a choice, where ours are plainer. */
+const OPTION_WORDS: Record<string, string> = { sms: "Text message", email: "Email", app: "Authenticator app", otp_app: "Authenticator app", authenticator: "Authenticator app", phone: "Phone call" };
 const HIDDEN: Record<string, string[]> = { generic: ["still_image_url"] };
 /** Technical settings a brand needs set differently from the driver's suggestion: by driver, then by the brand's name. */
 const NESTED: Record<string, Record<string, Record<string, unknown>>> = { generic: { "eufy cameras": { authentication: "digest", rtsp_transport: "tcp" } } };
@@ -385,6 +387,17 @@ export class Flows {
         const step: Step = { kind: "form", flow: id, title: plain(say(`step.${r.step_id}.title`) ?? name ?? "A question from the maker"), text: echoFirst ? "Amazon's sign-in opens next. You type your email and password there, and a code texted to your phone works." : plain(say(`step.${r.step_id}.description`) ?? "", r.description_placeholders), fields, errors };
         const ours = STEPS[domain]?.[String(r.step_id)];
         if (ours) { step.title = ours.title; step.text = ours.text; step.picture = ours.picture; }
+        // Alarm.com's code: six boxes that take the keyboard's code suggestion and send by themselves. "Send another"
+        // is a link under them, not a switch to turn on and then continue.
+        if (domain === "alarmdotcom" && fields.some((f) => f.name === "otp")) {
+          const all = fields.map((f) => (f.name === "otp" ? { ...f, type: "code" as const, digits: 6, required: false, help: undefined, label: "The code Alarm.com sent you" } : f));
+          this.open.get(id!)!.fields = all;
+          fields = all.filter((f) => f.name !== "resend_code");
+          step.fields = fields;
+          if (all.some((f) => f.name === "resend_code")) step.again = { label: "Didn't get it? Send another code", values: { resend_code: true } };
+        }
+        // A question with only one possible answer is not asked: it is answered.
+        if (fields.length === 1 && fields[0].type === "choice" && fields[0].options?.length === 1 && !Object.keys(errors).length) return this.answer(id!, { [fields[0].name]: fields[0].options[0].value });
         // An Apple TV shows four digits on the screen, sometimes more than once: four boxes, and no talk of protocols.
         if (domain === "apple_tv" && fields.length === 1 && fields[0].name === "pin") {
           fields[0] = { ...fields[0], label: "The code on your TV", help: undefined, type: "code", digits: 4 };
@@ -418,7 +431,8 @@ function field(e: any, label: string | undefined, help: string | undefined): Ste
   else if (e.type === "select" || sel === "select") {
     type = "choice";
     const raw: any[] = e.options ?? selCfg.options ?? [];
-    options = raw.map((o) => (Array.isArray(o) ? { value: String(o[0]), label: String(o[1]) } : typeof o === "object" ? { value: String(o.value), label: String(o.label ?? o.value) } : { value: String(o), label: titled(String(o)) }));
+    options = raw.map((o) => (Array.isArray(o) ? { value: String(o[0]), label: String(o[1]) } : typeof o === "object" ? { value: String(o.value), label: String(o.label ?? o.value) } : { value: String(o), label: titled(String(o)) }))
+      .map((o) => ({ ...o, label: OPTION_WORDS[o.label.toLowerCase()] ?? o.label }));
   } else if (selCfg.type === "password" || /pass|secret|token|api_key/i.test(name)) type = "password";
   else if (/^(pin|code|pairing_code|2fa)$/i.test(name)) type = "code";
   const value = e.default ?? e.description?.suggested_value;

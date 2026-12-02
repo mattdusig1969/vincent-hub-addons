@@ -165,7 +165,10 @@ function stateOf(c: Control): string {
     }
     case "climate": return `${c.current ?? "?"}° now, set to ${c.target ?? "?"}°${c.mode ? `, mode ${c.mode}` : ""}`;
     case "lock": return c.locked ? "locked" : "UNLOCKED";
-    case "alarm": return { off: "alarm OFF", home: "alarm set to Stay", away: "alarm set to Away", night: "alarm set to Night", arming: "alarm arming (exit delay)", pending: "ALARM ENTRY DELAY: someone came in", triggered: "ALARM SOUNDING" }[c.state] + `; can be set to ${c.modes.map((m) => (m === "home" ? "stay" : m)).join(", ")}`;
+    case "alarm": return { off: "alarm OFF", home: "alarm set to Stay", away: "alarm set to Away", night: "alarm set to Night", arming: "alarm arming (exit delay)", pending: "ALARM ENTRY DELAY: someone came in", triggered: "ALARM SOUNDING" }[c.state] + `; can be set to ${c.modes.map((m) => (m === "home" ? "stay" : m)).join(", ")}` + (() => {
+      const z = c.zones ?? [], open = z.filter((x) => x.kind !== "motion" && x.open && !x.bypassed).map((x) => x.name), by = z.filter((x) => x.bypassed).map((x) => x.name), bad = z.filter((x) => x.trouble || x.offline).map((x) => x.name);
+      return !z.length ? "" : `; ${open.length ? `OPEN: ${open.join(", ")}${c.state === "off" ? " (not ready to set)" : ""}` : "every door and window shut"}${by.length ? `; bypassed: ${by.join(", ")}` : ""}${bad.length ? `; needs a look: ${bad.join(", ")}` : ""}`;
+    })();
     case "cover": return c.open ? "OPEN" : "closed";
     default: return "";
   }

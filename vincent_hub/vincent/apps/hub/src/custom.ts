@@ -56,7 +56,7 @@ export class CustomPart {
     if (!existsSync(this.dir)) throw new Error(`This hub needs its latest update before ${what} can be added. Update it under Settings, Home, then try again.`);
     const parts = join(this.dir, "custom_components"), into = join(parts, domain);
     if (!existsSync(join(into, "manifest.json"))) {
-      console.log(`[${tag}] fetching ${url.split("/").slice(-3, -2)[0] ?? ""} (${domain})`);
+      console.log(`[${tag}] fetching ${domain} ${url.split("/").slice(-2, -1)[0] ?? ""}`);
       const r = await fetch(url, { signal: AbortSignal.timeout(90_000) }).catch(() => null);
       if (!r?.ok) throw new Error(`The hub could not reach the internet to get what it needs for ${what}. Check its connection and try again.`);
       const zip = join(this.dir, `.vincent-${domain}.zip`), tmp = join(this.dir, `.vincent-${domain}`);
