@@ -57,7 +57,7 @@ export class HouseLine {
         this.names.set(String(r.id), String(r.name));
         if (r.id !== this.ottoRoom && !this.socks.has(r.id)) this.open(String(r.id));
       }
-    } catch { /* the house is not answering; the next look tries again */ }
+    } catch (e) { if (!this.up()) console.log(`[houseline] the house did not answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); }
   }
 
   private open(room: string): void {
@@ -72,12 +72,12 @@ export class HouseLine {
     };
     sock.onerror = () => { /* close follows */ };
   }
-  private up(): WebSocket | undefined { return [...this.socks.values()].find((s) => s.readyState === WebSocket.OPEN); }
+  private up(): WebSocket | undefined { return [...this.socks.values()].find((s) => s.readyState === 1); }
 
   /** Otto is somebody to call here for as long as the house can be reached. */
   private present(): void {
-    if (this.up() && !this.hangUp) this.hangUp = this.intercom.listen({ id: OTTO, name: "Otto", person: "house" }, "", (event, data) => this.told(event, data as any));
-    else if (!this.up() && this.hangUp) { this.hangUp(); this.hangUp = undefined; this.line = ""; }
+    if (this.up() && !this.hangUp) { this.hangUp = this.intercom.listen({ id: OTTO, name: "Otto", person: "house" }, "", (event, data) => this.told(event, data as any)); console.log(`[houseline] Otto can be called (${this.socks.size} rooms on the line)`); }
+    else if (!this.up() && this.hangUp) { this.hangUp(); this.hangUp = undefined; this.line = ""; console.log("[houseline] the house stopped answering; Otto is off the call list"); }
   }
   private drop(c: Bridged): void { this.calls = this.calls.filter((x) => x !== c); }
   private endOurs(id: string, why: string): void { try { this.intercom.end(id, this.line, why); } catch { /* already over */ } }
