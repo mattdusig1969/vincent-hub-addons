@@ -42,6 +42,19 @@ async function whoNow(): Promise<{ hub: string; secret: string }> {
   return me;
 }
 
+/** This home's name on Vincent's books (asks for one the first time). */
+export async function hubName(): Promise<string> { return (await who()).hub; }
+
+/** One call to the control-from-away service (api/remote): the answer's status and body. Status 0 = not reached. */
+export async function remoteCall(op: string, body: unknown, timeout = 15_000): Promise<{ status: number; j: any }> {
+  try {
+    const id = await who();
+    const r = await fetch(`${CLOUD}/api/remote?op=${encodeURIComponent(op)}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(timeout) });
+    if (r.status === 401) me = undefined;
+    return { status: r.status, j: await r.json().catch(() => ({})) };
+  } catch (e) { return { status: 0, j: { error: (e as Error).message } }; }
+}
+
 /** The home has had its share for today, or our service has stopped it. */
 export class CloudLimit extends Error {
   scope: string;

@@ -173,6 +173,10 @@ export const store = {
   /** The phone or tablet a key belongs to: a short id that never changes, and the name it was given when it joined. */
   device(key: string): { id: string; name: string; person: string; deny: string[] } | undefined { const h = sha(key), d = saved.paired?.[h]; return d ? { id: h.slice(0, 16), name: d.name, person: d.person ?? "", deny: d.deny ?? [] } : undefined; },
   /** Every phone and tablet that has joined, oldest first. */
+  /** Every joined phone and tablet as Vincent's service needs it for control from away: the key's hash (never the key), the owner's rules. */
+  remoteDevices(): { id: string; keyHash: string; name: string; person: string; deny: string[]; owner: boolean }[] {
+    return Object.entries(saved.paired ?? {}).map(([h, d]) => ({ id: h.slice(0, 16), keyHash: h, name: d.name, person: d.person ?? "", deny: d.deny ?? [], owner: !!d.owner }));
+  },
   phones(): { id: string; name: string; person: string; since: string; deny: string[]; ownLook: boolean }[] {
     return Object.entries(saved.paired ?? {}).map(([h, d]) => ({ id: h.slice(0, 16), name: d.name, person: d.person ?? "", since: d.since, deny: d.deny ?? [], ownLook: !!d.look && Object.keys(d.look).length > 0 })).sort((a, b) => a.since.localeCompare(b.since));
   },

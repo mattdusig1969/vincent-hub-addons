@@ -167,7 +167,9 @@ export type Control =
 export type SenseKind = "door" | "window" | "garage" | "motion" | "presence" | "leak" | "smoke" | "co" | "gas" | "temperature" | "humidity" | "air" | "power" | "energy" | "battery" | "state" | "other";
 
 /** One of an alarm's sensors. `open` = a door or window open, or a motion detector seeing movement. */
-export interface AlarmZone { name: string; kind: "door" | "window" | "motion" | "smoke" | "water" | "other"; open: boolean; bypassed?: boolean; trouble?: boolean; offline?: boolean }
+export interface AlarmZone { name: string; kind: "door" | "window" | "motion" | "smoke" | "water" | "other"; open: boolean; bypassed?: boolean; trouble?: boolean; offline?: boolean;
+  /** Which sensor, for "bypass" / "unbypass". */ id?: string;
+  /** The alarm can be set without watching this one (Alarm.com, when the panel allows it for this sensor). */ canBypass?: boolean }
 
 export type Action =
   | "on" | "off" | "brightness" | "color" | "white"
@@ -175,6 +177,8 @@ export type Action =
   | "target" | "low" | "high" | "mode"
   | "lock" | "unlock"
   | "arm" | "disarm"
+  /** An alarm's sensor (`zone`): set the alarm without watching it, or watch it again. */
+  | "bypass" | "unbypass"
   | "open" | "close"
   | "key"
   /** A robot: start working, pause, go back to its dock. A fan: its speed (value). A humidifier: the humidity it keeps (value). */
@@ -198,6 +202,8 @@ export interface ControlRequest {
   mode?: string;
   /** For an alarm that asks for one: its code. Never kept. */
   code?: string;
+  /** For "bypass" / "unbypass": which of the alarm's sensors (its `id`). */
+  zone?: string;
   /** For a light: the colour (0xRRGGBB) or the white (kelvin) to show. With "color" / "white", or along with "brightness". */
   rgb?: number; kelvin?: number;
   /** For a speaker in a scene: what "play" starts. `value` is then the volume. */
@@ -565,6 +571,8 @@ export const RULES = [
   { id: "announce", name: "Announcements to other rooms", kinds: [] },
   { id: "call", name: "Video calls between rooms", kinds: [] },
   { id: "talk", name: "Talking to the host", kinds: [] },
+  /** Away from home, through Vincent's service: lights, music, thermostats, locking and closing (never unlocking or opening a door). */
+  { id: "remote", name: "Control from away", kinds: [] },
 ] as const;
 export type RuleId = (typeof RULES)[number]["id"];
 export const ruleFor = (kind: string): RuleId | undefined => RULES.find((r) => (r.kinds as readonly string[]).includes(kind))?.id;
@@ -583,6 +591,8 @@ export function controlWords(name: string, kind: string, action: string, value?:
     case "unlock": return `Unlocked ${name}`;
     case "arm": return `Set ${name} to ${mode === "away" ? "Away" : mode === "night" ? "Night" : "Stay"}`;
     case "disarm": return `Turned off ${name}`;
+    case "bypass": return `Set ${name} to skip ${mode ?? "a sensor"}`;
+    case "unbypass": return `Set ${name} to watch ${mode ?? "a sensor"} again`;
     case "open": return `Opened ${name}`;
     case "close": return `Closed ${name}`;
     case "target": return `Set ${name} to ${value}°`;

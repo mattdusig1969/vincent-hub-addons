@@ -557,6 +557,20 @@ export class Devices {
         for (const ms of [3000, 8000, 15000, 30000, 60000]) setTimeout(() => this.ha.service("homeassistant", "update_entity", entityId).catch(() => {}), ms);
         break;
       }
+      case "bypass": case "unbypass": {
+        // Alarm.com only (its community part): the panel sets without watching this sensor, or watches it again.
+        const z = ref.zones?.find((x) => x.main === req.zone);
+        if (domain !== "alarm_control_panel" || !z?.bypass || ref.integration !== "alarmdotcom") throw new Error("This sensor cannot be bypassed from here.");
+        if (this.ha.states.get(entityId)?.state !== "disarmed") throw new Error("Turn the alarm off first, then choose which sensors it skips.");
+        const resource = this.ha.states.get(z.bypass)?.attributes?.resource_id ?? this.ha.states.get(z.main)?.attributes?.resource_id;
+        if (!resource) throw new Error("Alarm.com did not say how to reach this sensor. Try again in a minute.");
+        console.log(`[alarm] ${req.action} ${z.main} on ${entityId}`);
+        await this.ha.call({ type: "call_service", domain: "alarmdotcom", service: req.action === "bypass" ? "bypass_sensor" : "unbypass_sensor", service_data: { resource_id: String(resource) } }).catch((e: Error) => {
+          throw new Error(/does not support bypass/i.test(e.message) ? "The alarm panel does not allow bypassing this sensor." : `Alarm.com did not take it: ${e.message}`);
+        });
+        for (const ms of [2000, 5000, 10000, 20000, 40000]) setTimeout(() => { this.ha.service("homeassistant", "update_entity", z.bypass!).catch(() => {}); }, ms);
+        break;
+      }
       case "key": {
         const word = REMOTE_WORDS[ref.integration]?.[String(req.key ?? "")];
         if (!ref.remote || !word) throw new Error("unknown action");
@@ -728,7 +742,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const state = ({ disarmed: "off", armed_home: "home", armed_away: "away", armed_night: "night", armed_vacation: "away", armed_custom_bypass: "home", arming: "arming", disarming: "arming", pending: "pending", triggered: "triggered" } as Record<string, Extract<Control, { kind: "alarm" }>["state"]>)[st] ?? "off";
       const zones: AlarmZone[] = (zoneRefs ?? []).map((z) => {
         const m = get?.(z.main);
-        return { name: z.name, kind: m?.attributes?.device_class ? ZONE_KIND[String(m.attributes.device_class)] ?? "other" : "door", open: m?.state === "on",
+        return { name: z.name, id: z.main, kind: m?.attributes?.device_class ? ZONE_KIND[String(m.attributes.device_class)] ?? "other" : "door", open: m?.state === "on", ...(z.bypass && integration === "alarmdotcom" ? { canBypass: true } : {}),
           ...(z.bypass && get?.(z.bypass)?.state === "on" ? { bypassed: true } : {}), ...(z.trouble && get?.(z.trouble)?.state === "on" ? { trouble: true } : {}),
           ...(!m || m.state === "unavailable" ? { offline: true } : {}) };
       });
