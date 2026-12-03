@@ -449,7 +449,11 @@ export class Media {
         if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("That station is not in the directory.");
         await play(streamType.get(id) ?? "audio/mpeg", `media-source://radio_browser/${id}`);
         break;
-      case "input": await this.ha.service("media_player", "select_source", p.entityId, { source: id }); break;
+      case "input":
+        // Opening an app on a TV or box that is off: it is switched on first and given a moment, then the app is opened.
+        await this.devices.powerOn(controlId).catch(() => { throw new Error("The TV did not switch on. Turn it on, then choose the app again."); });
+        await this.ha.service("media_player", "select_source", p.entityId, { source: id });
+        break;
       case "spotify":
         if (!/^spotify:(track|album|playlist|episode|show):[A-Za-z0-9]+$/.test(id)) throw new Error("A Sonos cannot play that from Spotify as a whole. Open it and choose something inside.");
         await play("music", id);

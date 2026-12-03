@@ -591,6 +591,8 @@ export class Devices {
         // A TV box that has dozed drops the first press while it reconnects (and answers with nothing a person can read).
         // Asked once more a moment later it nearly always takes it.
         const press = () => this.ha.service("remote", "send_command", ref.remote!, { command: word });
+        // A TV or box that is off: switched on first, so the press lands on something that is listening.
+        if (ref.domain === "media_player") await this.powerOn(req.id, 20_000).catch(() => {});
         try { await press(); } catch {
           await new Promise((r) => setTimeout(r, 1200));
           try { await press(); } catch { throw new Error("It did not take that press. Give it a moment to wake, then try again."); }
