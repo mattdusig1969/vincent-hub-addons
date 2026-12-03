@@ -233,8 +233,10 @@ export class Media {
       out.spotify = !!(await this.devices.anyHost("sonos").catch(() => undefined)); // the Spotify catalogue is read through a Sonos
       out.amazon = AMAZON_PICKS.map((g) => ({ label: g.label, items: g.picks.map((name): MediaItem => ({ kind: "amazon", id: name, title: name, subtitle: "Amazon Music", art: amazonCover(name) })) }));
     } else {
-      const { logos, waiting } = await appLogos(list).catch(() => ({ logos: {} as Record<string, string>, waiting: 0 }));
-      out.inputs = list.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
+      // Not things to choose: a part the maker could not name, and its own "add a service" shortcut.
+      const real = list.filter((x) => !/^unknown device\b/i.test(x) && !/^add music$/i.test(x));
+      const { logos, waiting } = await appLogos(real).catch(() => ({ logos: {} as Record<string, string>, waiting: 0 }));
+      out.inputs = real.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
       if (waiting) out.logosWaiting = waiting;
       // A player that cannot be handed anything to play (a Control4 room, many receivers): only what it has itself is offered.
       if (!screen && !out.music && !this.takesMedia(p.entityId)) { out.radio = false; out.own = true; }

@@ -16,7 +16,11 @@ let dirty = false;
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/\+/g, "plus").replace(/[^a-z0-9]/g, "");
 const NOT_AN_APP = /^(hdmi|av|component|composite|usb|live ?tv|antenna|cable|optical|line|input|source|airplay|home|settings|search)\b/i;
 /** What a TV box calls an app, where that is not its name in the catalogue. */
-const ALIAS: Record<string, string> = { tv: "Apple TV", music: "Apple Music", "app store": "App Store", "tv provider": "" };
+const ALIAS: Record<string, string> = { tv: "Apple TV", music: "Apple Music", "app store": "App Store", "tv provider": "", "spotify connect": "Spotify", tunein: "TuneIn Radio", siriusxm: "SiriusXM", stations: "", "my music": "", "digital media": "", "shairbridge": "" };
+
+// A name whose meaning was corrected above is asked about afresh, once: what was kept for it before may be the wrong picture.
+const ALIASED_AT = Date.parse("2026-12-03T19:00:00Z");
+for (const n of Object.keys(known)) if (n.trim().toLowerCase() in ALIAS && known[n].at < ALIASED_AT) delete known[n];
 
 async function lookUp(name: string): Promise<string> {
   const term = ALIAS[name.trim().toLowerCase()] ?? name;
