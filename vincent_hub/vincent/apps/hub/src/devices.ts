@@ -779,7 +779,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const stale = !!ask && st === "playing" && Date.now() - ask.at < 30 * 60_000 && String(a.media_title ?? "") === ask.was;
       if (ask && !stale && (Date.now() - ask.at > 15_000 || String(a.media_title ?? "") !== ask.was)) asked.delete(s!.entity_id);
       return {
-        ...base, kind: "media", state: st, started: s ? stillStarted(s.entity_id, st, a) : "", ...(s?.state === "on" ? { powered: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
+        ...base, kind: "media", state: st, started: s ? stillStarted(s.entity_id, st, a) : "", ...(s?.state === "on" ? { powered: true } : {}), ...(s?.state === "on" && integration === "control4" && typeof a.source === "string" && a.source ? { sounding: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
         // A TV playing through a soundbar or receiver cannot be set to a level, only stepped up and down: the level it reports is not the one heard.
         ...(stepsOnly(a) ? { volumeSteps: true } : { volume: (() => {
           if (typeof a.volume_level === "number") { const v = Math.round(a.volume_level * 100); if (s) lastVolume.set(s.entity_id, v); return v; }

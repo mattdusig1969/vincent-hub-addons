@@ -27,5 +27,7 @@ export const COMMUNITY_PARTS = [
   P("emporia_vue", "magico13/ha-emporia-vue", "v0.13.1", "Emporia energy monitors"),
   P("dyson_local", "libdyson-wg/ha-dyson", "v1.5.7", "Dyson machines"),
   P("rinnai", "explosivo22/rinnaicontrolr-ha", "2.4.0", "a Rinnai water heater"),
+  P("savanthost", "ep-ipc/savanthost", "v0.6.3", "a Savant system"),
+  P("savantaudio", "akropp/savantaudio-homeassistant", "v1.0.5", "a Savant audio switch"),
 ];
 

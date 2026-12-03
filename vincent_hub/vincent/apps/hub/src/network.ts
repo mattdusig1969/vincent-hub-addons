@@ -73,6 +73,22 @@ export class Network {
       setTimeout(done, ms);
     });
   }
+  /**
+   * The addresses of Savant hosts on the home network: whatever answers on both of the two doors a Savant host keeps open
+   * for other apps (3060 and 8480). A host with that switched off is not found, and cannot be added either.
+   */
+  async savantHosts(): Promise<string[]> {
+    await this.seen().catch(() => undefined);
+    const open = (ip: string, port: number) => new Promise<boolean>((ok) => {
+      const s = connect({ host: ip, port });
+      const done = (v: boolean) => { s.destroy(); ok(v); };
+      s.setTimeout(900, () => done(false)); s.once("connect", () => done(true)); s.once("error", () => done(false));
+    });
+    const ips = [...this.macByIp.keys()], found: string[] = [];
+    for (let i = 0; i < ips.length; i += 24)
+      found.push(...(await Promise.all(ips.slice(i, i + 24).map(async (ip) => ((await open(ip, 3060)) && (await open(ip, 8480)) ? ip : "")))).filter(Boolean));
+    return found;
+  }
   /** Whether a webOS TV is listening at this address. An LG that is off, or an LG washer, still answers a ping but not this. */
   async lgAt(ip: string): Promise<boolean> {
     const open = (port: number) => new Promise<boolean>((ok) => {

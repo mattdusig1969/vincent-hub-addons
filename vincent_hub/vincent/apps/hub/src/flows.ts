@@ -80,6 +80,10 @@ const WHY_FOR: Record<string, Record<string, string>> = {
     must_enable_2fa: "Alarm.com asks for two-step sign-in to be switched on first. Sign in at alarm.com, open your profile, then Login information, switch on two-step verification, then try again here.",
     cannot_connect: "The hub could not reach Alarm.com. Check the hub's internet connection and try again.",
   },
+  savanthost: {
+    cannot_connect: "The Savant host did not answer. Its Open API has to be switched on by your Savant installer; ask them, then try again.",
+    avc_cannot_connect: "The Savant host answered, but not its lighting service. Ask your Savant installer to check the host, then try again.",
+  },
   webostv: { cannot_connect: "The TV did not answer. Check it is on and connected to your home network (on the TV: Settings, then Network), then tap Continue.", error_pairing: "The TV did not get a yes. Tap Continue, then choose Yes on the TV with its remote." },
 };
 const TUYA_WHY: Record<string, string> = {
