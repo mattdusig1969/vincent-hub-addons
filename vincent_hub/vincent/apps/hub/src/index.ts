@@ -234,7 +234,7 @@ if (backup?.unfinished) setTimeout(() => backup.finish().catch((e) => console.lo
  */
 const remote = new Remote({
   dir: dataDir, call: remoteCall, hub: hubName, devices: () => devices.all(), rooms: () => store.rooms(), phones: () => store.remoteDevices(),
-  control: (r) => devices.control(r), haUp: () => ha.connected, version: () => myVersion,
+  control: (r) => devices.control(r), haUp: () => ha.connected, version: () => myVersion, localPort: PORT,
   log: (who, what, kind) => changes.add(who, what, kind), words: controlWords,
 });
 const remoteWanted = () => process.env.VINCENT_REMOTE !== "0" && store.setUp && !!store.owner;

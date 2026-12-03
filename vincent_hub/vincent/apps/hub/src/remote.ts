@@ -12,7 +12,7 @@
  *
  * The certificate's private key is made here and never leaves the hub: the service is sent a certificate request.
  */
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Action, Control, ControlRequest, Device } from "../../../packages/core/src/index.ts";
@@ -40,6 +40,10 @@ export function remoteActions(c: Control): Action[] {
 const REASON: Record<string, string> = { key: "The TV remote only works at home." };
 /** Lets someone in or stops the alarm watching: needs the person's confirmation on the phone. */
 export const needsConfirm = (c: Control, action: string): boolean => action === "unlock" || action === "disarm" || (action === "open" && c.kind === "cover" && !!c.door);
+
+/** Never from away, whatever the service lets through (it has the same list): wiping or setting up the home, joining a
+ *  phone, moving the home, adding Matter devices, the live event stream, live camera video. */
+const HOME_ONLY = [/^\/api\/erase\b/, /^\/api\/pair\b/, /^\/api\/setup\b/, /^\/api\/backup\b/, /^\/api\/restore\b/, /^\/api\/matter\b/, /^\/api\/events\b/, /^\/api\/cameras\/live\b/, /^\/api\/cameras\/[^/]+\/live\b/, /^\/api\/cameras\/[^/]+\/frame\b/, /^\/api\/update\b/];
 
 /** What a phone away from home is shown for one control: a small value, never more than the screen needs. */
 export function valueOf(c: Control): unknown {
@@ -161,6 +165,8 @@ export interface RemoteDeps {
   version: () => string;
   log: (who: string, what: string, kind: string) => void;
   words: (name: string, kind: string, action: string, value?: number, mode?: string) => string;
+  /** The port this hub's own app service listens on: the app's requests from away are run against it, as the phone. */
+  localPort?: number;
   /** For tests: the connection. */
   mqtt?: (o: MqttOptions) => Pick<Mqtt, "connect" | "subscribe" | "publish" | "close" | "connected"> & { onMessage: Mqtt["onMessage"]; onClose: Mqtt["onClose"] };
   now?: () => number;
@@ -346,7 +352,43 @@ export class Remote {
     }, delay).unref?.();
   }
 
+  /**
+   * One of the app's own requests, from a phone away from home: run against this hub's app service exactly as the phone
+   * would at home (its own key, so its rules, PIN and refusals all hold), and the answer sent back to the service.
+   */
+  private async onHttp(m: any, ack: () => void): Promise<void> {
+    ack();
+    const info = this.info!;
+    const id = typeof m.commandId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(m.commandId) ? m.commandId : "", device = typeof m.device === "string" && /^[a-f0-9]{16}$/.test(m.device) ? m.device : "";
+    if (!id || !device) return;
+    const answer = (status: number, body: unknown) => this.d.call("reply", { requestId: id, device, status, body: typeof body === "string" ? body : JSON.stringify(body) }).then((r) => { if (r.status !== 200) this.note(`answer not taken (${r.status})`); });
+    if (m.schemaVersion !== 1 || m.env !== info.env || m.hub !== info.hub) return void answer(400, { error: "That was meant for another home." });
+    if (this.now() > Date.parse(m.expiresAt)) return; // the phone has stopped waiting
+    if (!this.ledger.claim(device, id, this.now())) return;
+    const key = String(m.key ?? ""), method = m.method === "POST" ? "POST" : "GET", path = String(m.path ?? "");
+    const phone = this.d.phones().find((p) => p.id === device);
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(key) || createHash("sha256").update(key).digest("hex") !== phone?.keyHash) return void answer(401, { code: "pair", error: "This phone is no longer joined to the home." });
+    if (phone.deny.includes("remote")) return void answer(403, { code: "rule", error: "The home's owner has turned off control from away for this phone." });
+    if (!/^\/api\/[A-Za-z0-9_\-/.%?=&:,+~]{0,400}$/.test(path) || path.includes("..") || HOME_ONLY.some((r) => r.test(path))) return void answer(403, { code: "home-only", error: "That can only be done at home." });
+    // Letting someone in or stopping the alarm, from away: only once the person said yes on the phone.
+    if (method === "POST" && path === "/api/control" && m.confirmed !== true) {
+      let b: any = {}; try { b = JSON.parse(String(m.body ?? "{}")); } catch { /* the hub's own answer says so */ }
+      const c = (await this.d.devices().catch(() => [] as Device[])).flatMap((d) => d.controls).find((x) => x.id === b.id);
+      if (c && needsConfirm(c, String(b.action))) return void answer(409, { code: "confirm", error: "Please confirm that first." });
+    }
+    this.handled++;
+    try {
+      const r = await fetch(`http://127.0.0.1:${this.d.localPort ?? 8870}${path}`, { method, headers: { Authorization: `Bearer ${key}`, "X-Vincent-Away": "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) }, body: method === "POST" ? String(m.body ?? "{}") : undefined, signal: AbortSignal.timeout(12_000) });
+      let text = await r.text();
+      if (text.length > 3_400_000) text = JSON.stringify({ error: "That answer is too big to send away from home." });
+      await answer(r.status, text);
+      if (method === "POST") this.changed();
+    } catch (e) { await answer(502, { error: `The hub could not do that: ${(e as Error).message}` }); }
+  }
+
   private async onCommand(payload: Buffer, ack: () => void): Promise<void> {
+    let peek: any; try { peek = JSON.parse(String(payload)); } catch { /* parseCommand says why */ }
+    if (peek?.action === "http") return this.onHttp(peek, ack);
     const info = this.info!, at = () => new Date(this.now()).toISOString();
     const p = parseCommand(payload, { env: info.env, hub: info.hub });
     if (!p.ok) {
