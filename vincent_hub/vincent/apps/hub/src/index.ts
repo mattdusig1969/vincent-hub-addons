@@ -135,7 +135,7 @@ function sceneSays(s: { name: string; announce?: { text: string; to: string[] } 
     .then(({ wav, seconds }) => { const n = intercom.say(who.name, s.announce!.to, wav, "audio/wav", seconds + 1); console.log(`[scenes] "${s.name}" announced on ${n} screen(s)`); })
     .catch((e: Error) => console.log(`[scenes] "${s.name}" could not announce: ${e.message}`));
 }
-new HouseLine(intercom, () => store.rooms()); // one home only; off unless given that house's address
+const houseLine = new HouseLine(intercom, () => store.rooms()); // one home only; off unless given that house's address
 const place = new Place(ha);
 const lists = new Lists(ha);
 const recipes = new Recipes();
@@ -619,6 +619,20 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const text = await report({ ha, devices, media, lists, supervisor, picture: () => portraits.status(), matter, matterCare: keeper ? { ...keeper.health(), history: keeper.history() } : null, note: String(b.note ?? ""), app: b.app ?? null });
     console.log("[hub] a report was made");
     return json(res, 200, { text });
+  }
+  // The owner's own house only: the line to the older Vincent there, so the app can call Otto. Kept in the service's settings.
+  if (path === "/api/houseline") {
+    if (m === "GET") return json(res, 200, houseLine.state());
+    if (m === "POST") {
+      if (!isUnlocked(key)) return json(res, 403, { code: "pin", error: "Enter the PIN first." });
+      const host = HouseLine.clean(String((await body(req)).host ?? ""));
+      if (host && !/^[a-z0-9.-]{1,253}$/i.test(host)) return json(res, 400, { error: "That is not an address. It looks like 192.168.68.88." });
+      try { const info = await supervisor("GET", "/addons/self/info"); await supervisor("POST", "/addons/self/options", 20_000, { options: { ...(info.options ?? {}), house_line: host } }); }
+      catch (e) { if (process.env.SUPERVISOR_TOKEN) return json(res, 409, { error: `The hub would not keep the setting: ${(e as Error).message}` }); }
+      houseLine.set(host);
+      say(host ? "Joined the line to the house's older Vincent" : "Turned off the line to the house's older Vincent");
+      return json(res, 200, houseLine.state());
+    }
   }
   // Copies of the home. Asked for while the hub's own software restarts in the middle of a move, so it does not wait for it.
   if (path.startsWith("/api/backup")) {

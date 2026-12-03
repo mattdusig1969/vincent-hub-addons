@@ -38,12 +38,25 @@ export class HouseLine {
     this.intercom = intercom; this.rooms = rooms;
     let host = process.env.VINCENT_HOUSE_LINE ?? "";
     if (!host) try { host = String(JSON.parse(readFileSync("/data/options.json", "utf8")).house_line ?? ""); } catch { /* none */ }
-    this.host = host.trim().replace(/^\w+:\/\//, "").replace(/[:/].*$/, "");
-    if (!this.host) return;
-    console.log(`[houseline] joining the house at ${this.host}`);
-    void this.look();
-    setInterval(() => void this.look(), 60_000).unref();
+    this.set(host);
+    setInterval(() => { if (this.host) void this.look(); }, 60_000).unref();
   }
+
+  /** The house's address, as typed ("" = off). Changing it drops the old line and joins the new one at once. */
+  static clean(host: string): string { return host.trim().replace(/^\w+:\/\//, "").replace(/[:/].*$/, ""); }
+  set(host: string): void {
+    const h = HouseLine.clean(host);
+    if (h === this.host && h) return;
+    for (const s of this.socks.values()) try { s.close(); } catch { /* gone */ }
+    this.socks.clear();
+    this.host = h;
+    this.present();
+    if (!h) { console.log("[houseline] off"); return; }
+    console.log(`[houseline] joining the house at ${h}`);
+    void this.look();
+  }
+  /** For the app: the address in use, and whether Otto can be called right now. */
+  state(): { host: string; otto: boolean } { return { host: this.host, otto: !!this.hangUp }; }
 
   /** Which rooms the house has, and which one Otto is in; a socket for each of the others. */
   private async look(): Promise<void> {
