@@ -465,7 +465,10 @@ export class Talk {
     const ending = `\n\nWHEN TO STOP LISTENING (this is a spoken conversation; the microphone hears the whole room)
 - If the person says they are done (stop, stop listening, hang up, that's all, goodbye, never mind, or your name and "stop"), say goodbye in three words or fewer and call end_conversation.
 - If what you hear is clearly not meant for you (people talking to each other, someone on the phone, a television, a question with someone else's name in it), do not answer it and do not comment on it: call not_for_me and say nothing. When in real doubt whether they mean you, answer briefly.
-- Never keep a conversation going for its own sake. When a request is done and nothing more is asked, a short acknowledgement is enough.`;
+- Never keep a conversation going for its own sake. When a request is done and nothing more is asked, a short acknowledgement is enough.
+
+SAYING NAMES
+Otto is pronounced like the word "auto" (AW-toh), never "Otta".`;
     const system = this.system(character, asker, now, true) + ending + (said ? `\n\nEARLIER IN THIS CONVERSATION (typed)\n${said}` : "");
     return {
       url: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(pass)}`,

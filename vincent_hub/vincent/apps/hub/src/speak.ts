@@ -8,13 +8,16 @@ import { google } from "./cloud.ts";
 const MODEL = process.env.VINCENT_SPEAK_MODEL || "gemini-2.5-flash-preview-tts";
 const kept = new Map<string, { wav: Buffer; seconds: number }>();
 
+/** The words as the voice should read them: Otto is said like "auto", and the voices read the spelling as "Otta". */
+const sayable = (text: string) => text.replace(/\bOtto\b/g, "Auto").replace(/\bOTTO\b/g, "AUTO");
+
 /** The words as a WAV recording, and how long it runs. Throws when it cannot be made. */
 export async function speak(text: string, voice: { voice: string; locale: string }, device?: string): Promise<{ wav: Buffer; seconds: number }> {
   const key = createHash("sha1").update(`${voice.voice}|${voice.locale}|${text}`).digest("hex");
   const had = kept.get(key);
   if (had) return had;
   const r = await google(`v1beta/models/${MODEL}:generateContent`, {
-    contents: [{ parts: [{ text: `Say this clearly and warmly, as an announcement to a household, exactly as written: ${text}` }] }],
+    contents: [{ parts: [{ text: `Say this clearly and warmly, as an announcement to a household, exactly as written: ${sayable(text)}` }] }],
     generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.voice } } } },
   }, { kind: "talk", device, timeout: 40_000 });
   const j: any = await r.json().catch(() => ({}));
@@ -35,7 +38,7 @@ const CLOUD_VOICE = process.env.VINCENT_CLOUD_VOICE !== "0";
 /** A line read by Cloud Text-to-Speech, in pieces of about a quarter of a second (raw 16-bit sound, base64). */
 async function cloudVoice(text: string, voice: { voice: string; locale: string }, device?: string): Promise<{ rate: number; pieces: string[] }> {
   const locale = /^[a-z]{2}-[A-Z]{2}$/.test(voice.locale) ? voice.locale : "en-US", rate = 24000;
-  const r = await google("v1/text:synthesize", { input: { text }, voice: { languageCode: locale, name: `${locale}-Chirp3-HD-${voice.voice}` }, audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: rate } }, { kind: "talk", device, timeout: 15_000, what: "speak" });
+  const r = await google("v1/text:synthesize", { input: { text: sayable(text) }, voice: { languageCode: locale, name: `${locale}-Chirp3-HD-${voice.voice}` }, audioConfig: { audioEncoding: "LINEAR16", sampleRateHertz: rate } }, { kind: "talk", device, timeout: 15_000, what: "speak" });
   const j: any = await r.json().catch(() => ({}));
   if (!r.ok || !j.audioContent) throw new Error(`not made (${r.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 100)}` : ""})`);
   let wav = Buffer.from(j.audioContent, "base64");
@@ -69,7 +72,7 @@ export async function speakStream(text: string, voice: { voice: string; locale: 
     } catch (e) { console.log(`[speak] cloud voice: ${(e as Error).message}; the Gemini voice instead`); }
   }
   const r = await google(`v1beta/models/${VOICE_MODEL}:streamGenerateContent`, {
-    contents: [{ parts: [{ text: `Say this naturally, at a brisk conversational pace: ${text}` }] }],
+    contents: [{ parts: [{ text: `Say this naturally, at a brisk conversational pace: ${sayable(text)}` }] }],
     generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.voice } } } },
   }, { kind: "talk", device, timeout: 40_000, what: "speak" });
   if (!r.ok || !r.body) throw new Error(`speech was not made (${r.status})`);
