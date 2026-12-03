@@ -87,7 +87,7 @@ async function sonosBrowse(host: string, objectId: string): Promise<SonosEntry[]
 
 // ───────────────────────── internet radio ─────────────────────────
 
-const RADIO_HOSTS = ["https://de1.api.radio-browser.info", "https://fi1.api.radio-browser.info", "https://at1.api.radio-browser.info"];
+const RADIO_HOSTS = ["https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://all.api.radio-browser.info"];
 interface Station { stationuuid: string; name: string; favicon: string; country: string; tags: string; codec: string }
 let radioHost = 0;
 const stations = new Map<string, { at: number; items: MediaItem[] }>();
@@ -98,7 +98,7 @@ async function radioGet(path: string): Promise<Station[]> {
   for (let i = 0; i < RADIO_HOSTS.length; i++) {
     const n = (radioHost + i) % RADIO_HOSTS.length;
     try {
-      const res = await fetch(RADIO_HOSTS[n] + path, { headers: { "User-Agent": "Vincent/1.0 (home hub)" }, signal: AbortSignal.timeout(6000) });
+      const res = await fetch(RADIO_HOSTS[n] + path, { headers: { "User-Agent": "Vincent/1.0 (home hub)" }, signal: AbortSignal.timeout(10_000) });
       if (res.ok) { radioHost = n; return (await res.json()) as Station[]; }
     } catch { /* try the next mirror */ }
   }
@@ -201,6 +201,9 @@ export class Media {
     return this.radioReady.ok;
   }
 
+  /** Whether a player can be handed something to play (a station, a song). Some only switch between their own sources. */
+  private takesMedia(entityId: string): boolean { return (Number(this.ha.states.get(entityId)?.attributes?.supported_features ?? 0) & 512) === 512; }
+
   async sources(controlId: string): Promise<MediaSources> {
     const p = await this.devices.player(controlId);
     const a = this.ha.states.get(p.entityId)?.attributes ?? {};
@@ -233,6 +236,8 @@ export class Media {
       const { logos, waiting } = await appLogos(list).catch(() => ({ logos: {} as Record<string, string>, waiting: 0 }));
       out.inputs = list.map((x) => ({ kind: "input", id: x, title: x, ...(logos[x] ? { art: logos[x] } : {}) }));
       if (waiting) out.logosWaiting = waiting;
+      // A player that cannot be handed anything to play (a Control4 room, many receivers): only what it has itself is offered.
+      if (!screen && !out.music && !this.takesMedia(p.entityId)) { out.radio = false; out.own = true; }
     }
     return out;
   }
@@ -442,6 +447,8 @@ export class Media {
       if (!ma) throw new Error("Music Assistant does not reach this speaker.");
       return this.music.play(ma, id);
     }
+    if (item.kind !== "input" && !this.takesMedia(p.entityId))
+      throw new Error("This player only plays its own sources, so Vincent cannot send it a station or a song. Choose one of its sources under Inputs.");
     switch (item.kind) {
       case "favourite": await play("favorite_item_id", id); break;
       case "playlist": await play("playlist", id); break;

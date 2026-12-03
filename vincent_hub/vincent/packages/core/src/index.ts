@@ -258,6 +258,8 @@ export interface MediaSources {
   inputs: MediaItem[];
   /** A television or TV box: it is offered its apps and inputs, not music stations. */
   screen?: boolean;
+  /** True when the player only plays its own sources (a Control4 room, a receiver): it can be switched between them, but cannot be sent a station or a song. */
+  own?: boolean;
   /** False when internet radio is not available on this hub. */
   radio: boolean;
   /** True when the household has SiriusXM (a saved SiriusXM station): the whole channel guide can be played. */
