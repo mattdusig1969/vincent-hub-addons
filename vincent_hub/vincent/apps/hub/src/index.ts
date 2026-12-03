@@ -1125,6 +1125,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return;
   }
   if (m === "GET" && path === "/api/brands") return json(res, 200, { brands: brandList() });
+  // Every other brand Home Assistant knows, for the search under Add by brand. Not tested by Vincent.
+  if (m === "GET" && path === "/api/brands/others") return json(res, 200, { brands: (await flows.others().catch(() => [])).map((o) => ({ id: `ha:${o.driver}`, name: o.name })) });
   if (m === "GET" && path === "/api/seen") return json(res, 200, { seen: await network.seen(new URL(req.url ?? "/", "http://hub").searchParams.get("fresh") === "1").catch(() => []) });
   // Asked from Settings, the hub looks afresh, so "up to date" is true this minute.
   if (m === "GET" && path === "/api/software") return json(res, 200, await software(new URL(req.url ?? "/", "http://hub").searchParams.has("fresh")));
@@ -1234,12 +1236,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (path === "/api/adding") {
     const b = await body(req);
-    const step = await flows.startBrand(String(b.brand ?? ""), roomIds(b), String(req.headers.host ?? ""));
-    const brand = brandList().find((x) => x.id === b.brand)?.name ?? "a maker";
+    const other = /^ha:([a-z0-9_]+)$/.exec(String(b.brand ?? ""));
+    const step = other ? await flows.startOther(other[1], roomIds(b), String(req.headers.host ?? "")) : await flows.startBrand(String(b.brand ?? ""), roomIds(b), String(req.headers.host ?? ""));
+    const brand = other ? (await flows.others()).find((o) => o.driver === other[1])?.name ?? "a maker" : brandList().find((x) => x.id === b.brand)?.name ?? "a maker";
     if (step.kind === "done") say(`Connected ${brand}`); else if (step.flow) addingWhat.set(step.flow, brand);
     changed();
     return json(res, 200, step);
   }
+  // A maker's website sent the household back to the app with its answer: Home Assistant is given it.
+  if (path === "/api/adding/linked") return json(res, 200, { ok: await flows.linked(String((await body(req)).query ?? "")) });
   const adding = /^\/api\/adding\/([A-Za-z0-9]+)\/(answer|poll|cancel)$/.exec(path);
   if (adding) {
     if (adding[2] === "cancel") { await flows.cancel(adding[1]); return done(); }
@@ -1373,6 +1378,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (kept) say(`Gave ${kept === 1 ? "a room to one device" : `rooms to ${kept} devices`}`);
     return done();
   }
+  // A general setting moved onto its device's card, or off it.
+  const shown = /^\/api\/controls\/([^/]+)\/card$/.exec(path);
+  if (shown) { store.setOnCard(decodeURIComponent(shown[1]), !!(await body(req)).on); devices.invalidate(); return done(); }
   const act = /^\/api\/devices\/([^/]+)\/(add|ignore|restore|rooms|rename)$/.exec(path);
   if (act) {
     const id = decodeURIComponent(act[1]);

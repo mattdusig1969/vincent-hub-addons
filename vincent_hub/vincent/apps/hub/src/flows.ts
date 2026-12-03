@@ -29,6 +29,11 @@ const WHY: Record<string, string> = {
   no_devices_found: "Nothing was found.",
   single_instance_allowed: "That is already on your hub. Look for it under Add a device.",
   not_supported: "That device is not supported.",
+  missing_credentials: "This maker has not approved Vincent to link accounts yet. It is on our list.",
+  missing_configuration: "This maker has not approved Vincent to link accounts yet. It is on our list.",
+  authorize_url_timeout: "The maker's website did not answer in time. Try again in a moment.",
+  oauth_error: "The maker's website refused the sign-in. Try again.", oauth_failed: "The maker's website refused the sign-in. Try again.", oauth_unauthorized: "The maker's website refused the sign-in. Try again.",
+  user_rejected_authorize: "The sign-in was cancelled on the maker's website.",
 };
 
 /** These always get our word, whatever the maker calls them: nobody at home says "host". */
@@ -106,6 +111,9 @@ const titled = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpp
 
 interface Open { domain: string; rooms: string[]; fields: StepField[]; menu: boolean; tips?: string; name?: string; step?: string; look?: boolean; /** Our words for a search that found nothing, kept while the question keeps coming back. */ said?: Step; link?: boolean; hassUrl?: string; prepare?: boolean; nested?: Record<string, Record<string, unknown>> }
 
+/** Not brands of things in a home: Home Assistant's own helpers, weather, calendars, messaging and the like. Never offered under "any other brand". */
+const NOT_BRANDS = new Set("sun met backup cloud mobile_app google_translate radio_browser shopping_list local_todo local_calendar holiday workday moon season tod uptime version dnsip local_ip cert_expiry ping systemmonitor speedtestdotnet fastdotcom file folder_watcher command_line rest scrape sql template group derivative integration min_max statistics threshold trend utility_meter generic_thermostat generic_hygrostat switch_as_x random filter history_stats proximity mqtt otbr thread matter zha zwave_js bluetooth ibeacon private_ble_device usb zeroconf ssdp dhcp homeassistant hassio analytics go2rtc rtsp_to_webrtc ffmpeg stream wake_on_lan wyoming piper whisper openai_conversation google_generative_ai_conversation anthropic ollama conversation assist_pipeline telegram_bot slack discord twilio pushover pushbullet ntfy smtp imap caldav google todoist github jellyfin kodi emby steam_online twitch lastfm discogs waze_travel_time google_travel_time here_travel_time nmap_tracker unifi fritz fritzbox asuswrt netgear tplink_omada mikrotik pi_hole adguard nextdns tailscale glances proxmoxve synology_dsm qnap nut apcupsd octoprint prusalink ipp brother hp_ilo vlc_telnet mpd snapcast forecast_solar co2signal openweathermap accuweather nws tomorrowio pirateweather weatherkit airvisual airnow aemet ipma smhi environment_canada bom".split(" "));
+
 /** Something a brand needs on the hub before its sign-in can start (Echo: a part fetched once). */
 export interface Preparer { has(): Promise<boolean>; prepare(): void; state: string; message: string }
 const AMAZONS = [["amazon.com", "United States"], ["amazon.ca", "Canada"], ["amazon.co.uk", "United Kingdom"], ["amazon.de", "Germany"], ["amazon.fr", "France"], ["amazon.it", "Italy"], ["amazon.es", "Spain"], ["amazon.com.au", "Australia"], ["amazon.co.jp", "Japan"], ["amazon.in", "India"], ["amazon.com.mx", "Mexico"], ["amazon.com.br", "Brazil"], ["amazon.nl", "Netherlands"]];
@@ -119,6 +127,40 @@ export class Flows {
 
   constructor(ha: HA, devices: Devices) { this.ha = ha; this.devices = devices; }
 
+  /** For a maker that asks every app for its own registration: puts Vincent's on the hub. "ok" = there (or not needed), "refused" = Vincent has none for this maker yet. */
+  credentials?: (driver: string) => Promise<"ok" | "none" | "refused">;
+  /** Every brand Home Assistant itself knows, for "any other brand": its driver and its name. */
+  async others(): Promise<{ driver: string; name: string }[]> {
+    if (this.otherList && Date.now() - this.otherAt < 6 * 3600_000) return this.otherList;
+    const [desc, can] = await Promise.all([this.ha.call({ type: "integration/descriptions" }).catch(() => null), this.ha.restRaw("GET", "/config/config_entries/flow_handlers").catch(() => null)]);
+    const able = new Set<string>(Array.isArray(can?.body) ? can!.body : []);
+    const ours = new Set(BRANDS.map((b) => b.driver).filter(Boolean) as string[]);
+    const out: { driver: string; name: string }[] = [];
+    const take = (domain: string, x: any) => { if (x?.name && able.has(domain) && !ours.has(domain) && !NOT_BRANDS.has(domain) && (x.config_flow ?? true) && !["helper", "system", "entity", "hardware", "virtual"].includes(String(x.integration_type ?? "hub"))) out.push({ driver: domain, name: String(x.name) }); };
+    for (const [domain, x] of Object.entries((desc?.core?.integration ?? {}) as Record<string, any>)) {
+      // A maker with several products lists them under its own name ("Google": Nest, Cast...).
+      if (x?.integrations) for (const [d2, y] of Object.entries(x.integrations as Record<string, any>)) take(d2, y);
+      else take(domain, x);
+    }
+    this.otherList = out.sort((a, b) => a.name.localeCompare(b.name)); this.otherAt = Date.now();
+    return this.otherList;
+  }
+  private otherList?: { driver: string; name: string }[];
+  private otherAt = 0;
+  /** Starts adding a brand Vincent has not tried, by Home Assistant's own name for it. */
+  async startOther(driver: string, rooms: string[] = [], host = ""): Promise<Step> {
+    const it = (await this.others()).find((o) => o.driver === driver);
+    if (!it) return stopped("Vincent does not know that brand.");
+    const hassUrl = this.haUrl && host ? await this.haUrl(host).catch(() => undefined) : undefined;
+    return this.begin(driver, rooms, undefined, it.name, hassUrl);
+  }
+  /** The maker's website sent the household back with its answer (a code): handed to Home Assistant, which finishes the sign-in. */
+  async linked(query: string): Promise<boolean> {
+    const q = new URLSearchParams(query), code = q.get("code"), state = q.get("state");
+    if (!state || (!code && !q.get("error"))) return false;
+    const r = await fetch(`${this.ha.url}/auth/external/callback?${q.toString()}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    return !!r?.ok;
+  }
   /** By driver: what must be on the hub first. */
   preparers: Record<string, Preparer> = {};
   /** The address a phone on the home Wi-Fi can open Home Assistant's own pages at, given the address it reaches this hub by. */
@@ -154,6 +196,8 @@ export class Flows {
     if (!b) return stopped("Vincent does not know that brand.");
     if (b.how === "none" || !b.driver) return stopped(b.tips);
     if (b.how === "link") return stopped(`${b.tips} Vincent cannot open that link for you yet.`);
+    // A maker that asks for an account of ours first (see credentials.ts): put on the hub before its sign-in starts.
+    if (this.credentials && (await this.credentials(b.driver).catch(() => "none")) === "refused") return stopped(`${b.name} has not approved Vincent to link accounts yet. It is on our list.`);
     const hassUrl = this.haUrl && host ? await this.haUrl(host).catch(() => undefined) : undefined;
     const prep = this.preparers[b.driver];
     if (prep && !(await prep.has())) {
@@ -332,13 +376,23 @@ export class Flows {
         if (domain === "alexa_media") return end({ ...stopped(sentence), trouble: ECHO_TROUBLE });
         return end(stopped(tips && /no_dev|cannot_connect|timeout/.test(reason) ? `${sentence} ${tips}` : why));
       }
-      case "external": case "external_done":
-        if (r.type === "external" && r.url && domain === "alexa_media" && id) {
+      case "external_done": {
+        // The website visit is over: Home Assistant is told to carry on, and what it says next is the next step.
+        if (!id) return end(stopped("That setup has ended. Start it again."));
+        const next = await this.ha.restRaw("POST", `/config/config_entries/flow/${id}`, {});
+        if (next.body?.type && next.body.type !== "external_done") return this.read(next.body, domain, rooms, id, tips, name);
+        return end(stopped("The sign-in did not finish. Start it again."));
+      }
+      case "external":
+        if (r.url && id) {
+          const url = String(r.url), echo = domain === "alexa_media", maker = name ?? brandOf(domain) ?? titled(domain);
           await this.listen();
           this.finished.delete(id);
           const before = this.open.get(id);
           this.open.set(id, { domain, rooms, fields: [], menu: false, tips, name, link: true, hassUrl: before?.hassUrl });
-          const step: Step = { kind: "link", flow: id, url: String(r.url), title: name ?? "Amazon", text: "Amazon's sign-in opens next, shown through your hub. Sign in the way you always do. If Amazon texts you a code, type it there. Vincent carries on by itself when you are done.", trouble: ECHO_TROUBLE, fields: [] };
+          const step: Step = echo
+            ? { kind: "link", flow: id, url, title: name ?? "Amazon", text: "Amazon's sign-in opens next, shown through your hub. Sign in the way you always do. If Amazon texts you a code, type it there. Vincent carries on by itself when you are done.", trouble: ECHO_TROUBLE, fields: [] }
+            : { kind: "link", flow: id, url, title: maker, maker, text: `The sign-in for ${maker} opens next, on the maker's own website. Sign in the way you do in its app, and say yes when it asks to share with Home Assistant: that is the software inside your Vincent hub. Vincent carries on by itself when you are done.`, fields: [] };
           this.last.set(id, step);
           return step;
         }
@@ -346,6 +400,18 @@ export class Flows {
         return end(stopped("This maker needs an account link on its own website. Vincent cannot open that for you yet."));
       case "progress": case "show_progress": {
         this.open.set(id!, { domain, rooms, fields: [], menu: false, tips, name });
+        const ph = (r.description_placeholders ?? {}) as Record<string, unknown>;
+        const site = Object.values(ph).map(String).find((v) => /^https:\/\//.test(v));
+        if (site) {
+          // The maker waits while the household approves on its website (tado): the page is opened for them, and any short code is said in case it asks.
+          const maker = name ?? brandOf(domain) ?? titled(domain), code = Object.entries(ph).find(([k, v]) => /code/i.test(k) && /^[A-Z0-9-]{4,12}$/i.test(String(v)))?.[1];
+          await this.listen();
+          this.finished.delete(id!);
+          this.open.set(id!, { domain, rooms, fields: [], menu: false, tips, name, link: true });
+          const linkStep: Step = { kind: "link", flow: id, url: site, title: maker, maker, text: `The website for ${maker} opens next. Sign in there and approve.${code ? ` If it asks for a code, it is ${code}.` : ""} Vincent carries on by itself when you are done.`, fields: [] };
+          this.last.set(id!, linkStep);
+          return linkStep;
+        }
         const step: Step = { kind: "wait", flow: id, title: plain(say(`step.${r.step_id}.title`) ?? "Working"), text: plain(say(`progress.${r.progress_action}`) ?? say(`step.${r.step_id}.description`) ?? "One moment.", r.description_placeholders), fields: [] };
         this.last.set(id!, step);
         return step;

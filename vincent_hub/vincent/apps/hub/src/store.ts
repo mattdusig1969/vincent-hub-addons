@@ -66,6 +66,8 @@ interface Saved {
   deviceRooms?: Record<string, string[]>;
   /** device id -> the household's own name for it. The device itself keeps its name. */
   deviceNames?: Record<string, string>;
+  /** General settings the household moved: control id -> on the device's card (true) or only on its page (false). */
+  settingsOnCard?: Record<string, boolean>;
   /** For a device that was waiting for a yes: the rooms chosen for whatever it brings. */
   entryRooms?: Record<string, string[]>;
   theme?: string;
@@ -336,6 +338,8 @@ export const store = {
     return [...new Set(own)].filter((r) => known.has(r));
   },
   nameOf(id: string): string { return saved.deviceNames?.[id] ?? ""; },
+  onCard(control: string): boolean | undefined { return saved.settingsOnCard?.[control]; },
+  setOnCard(control: string, on: boolean): void { (saved.settingsOnCard ??= {})[control] = on; save(); },
   setName(id: string, name: string): void { const n = name.trim().slice(0, 40); saved.deviceNames ??= {}; if (n) saved.deviceNames[id] = n; else delete saved.deviceNames[id]; save(); },
   setRooms(id: string, rooms: string[]): void { (saved.deviceRooms ??= {})[id] = rooms; save(); },
   setEntryRooms(entryId: string, rooms: string[]): void { (saved.entryRooms ??= {})[entryId] = rooms; save(); },

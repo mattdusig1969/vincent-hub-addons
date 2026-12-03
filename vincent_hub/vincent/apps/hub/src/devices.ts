@@ -31,12 +31,38 @@ const KIND: Record<string, { kind: Control["kind"]; category: Category; rank: nu
   vacuum: { kind: "robot", category: "other", rank: 5 },
   lawn_mower: { kind: "robot", category: "other", rank: 5 },
   valve: { kind: "valve", category: "other", rank: 5 },
+  // General settings: a number, a choice from a list, a press. What makes a bed, a sprinkler or an appliance usable
+  // without a card made for it. On a device that has proper controls they are kept to its own page (`more`).
+  number: { kind: "level", category: "other", rank: 7 },
+  select: { kind: "choice", category: "other", rank: 7 },
+  button: { kind: "press", category: "other", rank: 7 },
   // Things that only report. Shown only for a device that has nothing else to show (a leak sensor, a smoke alarm, a
   // thermometer): a speaker's or a thermostat's own readings stay out of the way.
   binary_sensor: { kind: "sensor", category: "other", rank: 8 },
   sensor: { kind: "sensor", category: "other", rank: 9 },
 };
 
+/**
+ * A part's name without its maker and device said first: "SleepNumber Master Bed Matt Firmness" on the device
+ * "Master Bed" is "Matt firmness". Left alone when that would leave nothing, or when the name does not begin that way.
+ */
+export function partWords(name: string, device: string, maker: string): string {
+  const flat = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const words = name.trim().split(/\s+/);
+  let i = 0;
+  for (const lead of [maker, device]) {
+    if (!lead) continue;
+    // As many of the next words as spell the maker (or the device) when run together.
+    for (let n = 1; n <= 5 && i + n < words.length; n++) if (flat(words.slice(i, i + n).join("")) === flat(lead)) { i += n; break; }
+  }
+  if (!i || i >= words.length) return name;
+  const rest = words.slice(i).join(" ");
+  return rest[0].toUpperCase() + rest.slice(1);
+}
+/** The general settings: a number, a choice, a press. */
+const GENERAL = new Set<string>(["level", "choice", "press"]);
+/** How many of them make up the card of a device that has nothing else. */
+const CARD_SETTINGS = 6;
 /** What a sensor senses, from Home Assistant's device class. A sensor of any other class is not shown. */
 const SENSE: Record<string, Record<string, SenseKind>> = {
   binary_sensor: { door: "door", opening: "door", window: "window", garage_door: "garage", motion: "motion", occupancy: "presence", presence: "presence", moisture: "leak", smoke: "smoke", carbon_monoxide: "co", gas: "gas" },
@@ -87,7 +113,7 @@ const REMOTE_WORDS: Record<string, Record<string, string>> = {
 interface Snapshot {
   devices: Device[];
   /** control id -> entity id + the device that owns it */
-  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string; /** For an alarm: its sensors (each a device of its own, from the same sign-in), with their bypass and trouble flags. */ zones?: Zone[]; /** For a sensor: what it senses. */ sense?: SenseKind }>;
+  controls: Map<string, { entityId: string; deviceId: string; domain: string; integration: string; /** A general setting the hub keeps off the card. */ more?: boolean; host?: string; /** Music Assistant's entity for this same speaker, when it reaches it. */ ma?: string; /** For a TV that wakes by its hardware address: the setup that brought it, and the address its maker reports. */ entry?: string; mac?: string; name?: string; events?: string[]; activity?: string; remote?: string; /** For a TV box that can stop answering without saying so: the setup that brought it. */ box?: string; /** For an alarm: its sensors (each a device of its own, from the same sign-in), with their bypass and trouble flags. */ zones?: Zone[]; /** For a sensor: what it senses. */ sense?: SenseKind }>;
   /** entity id -> control id, for naming the other players in a group */
   byEntity: Map<string, string>;
   /** device id -> waiting flow */
@@ -140,9 +166,11 @@ export class Devices {
       d.controls = d.controls.map((c) => {
         const ref = this.snap!.controls.get(c.id)!;
         // A control named after its device follows the household's name for that device.
-        const own = ref.name ?? (ref.name = c.name);
+        const own = ref.name ?? (ref.name = partWords(c.name, d.makerName, d.maker));
         const now = project(c.id, own === d.makerName ? d.name : own, ref.domain, this.ha.states.get(ref.entityId), ref.integration, this.snap!.byEntity, !!ref.remote, ref.zones, (e) => this.ha.states.get(e), ref.sense);
         if (now.kind === "camera") now.event = this.lastEvent(ref);
+        // Whether a general setting sits on the card: the household's own choice when they made one, else the hub's.
+        if (GENERAL.has(now.kind) && (store.onCard(c.id) ?? !ref.more) === false) now.more = true;
         return now;
       });
     }
@@ -212,6 +240,7 @@ export class Devices {
         if (!k0) continue;
         const sense = k0.kind === "sensor" ? senseOf(domain, e) : undefined;
         if (k0.kind === "sensor" && (!sense || NOT_A_THING.has(integration) || alarmDevs.has(d.id))) continue;
+        if (GENERAL.has(k0.kind) && (NOT_A_THING.has(integration) || /^(restart|update|identify)$/.test(String(e.device_class ?? e.original_device_class ?? "")))) continue;
         const k = sense ? { ...k0, category: SENSE_PAGE[sense] } : k0;
         if (sense) senses.set(e.id, sense);
         if (!best || k.rank < best.rank) best = k;
@@ -250,11 +279,28 @@ export class Devices {
       }
       // Readings only for a device that has nothing else to show; the most telling first, four at most, its battery only when it has nothing else to say.
       if (senses.size) {
-        const others = controls.some((c) => c.kind !== "sensor");
+        const others = controls.some((c) => c.kind !== "sensor" && !GENERAL.has(c.kind));
         const keep = others ? [] : [...senses].sort((a, b) => SENSE_ORDER.indexOf(a[1]) - SENSE_ORDER.indexOf(b[1])).filter(([, k], _i, all) => k !== "battery" || all.length === 1).slice(0, 4).map(([id]) => id);
         for (const id of senses.keys()) if (!keep.includes(id)) { const ref = snap.controls.get(id); if (ref) snap.byEntity.delete(ref.entityId); snap.controls.delete(id); }
         controls.splice(0, controls.length, ...controls.filter((c) => c.kind !== "sensor" || keep.includes(c.id)).sort((a, b) => (a.kind === "sensor" && b.kind === "sensor" ? keep.indexOf(a.id) - keep.indexOf(b.id) : 0)));
         if (!others && keep.length) best = { ...KIND.sensor, category: SENSE_PAGE[senses.get(keep[0])!] };
+      }
+      // General settings: on a device with proper controls they all wait on its own page; on one that has nothing else
+      // (a bed, a sprinkler) the first few are its card and the rest wait on its page. The household can move any of them.
+      {
+        // Numbers first, then choices, then buttons ("Calibrate" is not what a bed's card opens with); ones not answering last.
+        const order = (c: Control) => (c.kind === "level" ? 0 : c.kind === "choice" ? 1 : 2) + (this.ha.states.get(snap.controls.get(c.id)?.entityId ?? "")?.state === "unknown" && c.kind !== "press" ? 3 : 0);
+        const general = controls.filter((c) => GENERAL.has(c.kind)).sort((a, b) => order(a) - order(b));
+        const rest = controls.filter((c) => !GENERAL.has(c.kind));
+        // A light or a switch beside them does not count: a bed with a lamp under it is still a bed.
+        const proper = rest.some((c) => !["sensor", "switch", "light"].includes(c.kind));
+        general.forEach((c, i) => { const ref = snap.controls.get(c.id); if (ref) ref.more = proper || i >= CARD_SETTINGS; });
+        // Proper controls first, then settings, so a card never opens with a slider nobody asked for. A device that is
+        // mostly settings leads with them (its lamp or switch follows), and is filed under "everything else", not lights.
+        if (general.length) {
+          controls.splice(0, controls.length, ...(proper ? [...rest, ...general] : [...general, ...rest]));
+          if (!proper && general.length >= 2 && best) best = { ...best, category: "other" };
+        }
       }
       if (!controls.length) continue; // nothing the app could do with it
       const entryIds = d.config_entries as string[];
@@ -599,6 +645,17 @@ export class Devices {
         }
         break;
       }
+      case "set": {
+        if (domain !== "number" || typeof v !== "number" || !Number.isFinite(v)) throw new Error("That setting does not take a number.");
+        const a = this.ha.states.get(entityId)?.attributes ?? {}, lo = Number(a.min ?? v), hi = Number(a.max ?? v);
+        await call("set_value", { value: Math.min(hi, Math.max(lo, v)) }); break;
+      }
+      case "choose": {
+        const options: string[] = (this.ha.states.get(entityId)?.attributes?.options ?? []).map(String);
+        if (domain !== "select" || !req.option || !options.includes(req.option)) throw new Error("That is not one of its choices.");
+        await call("select_option", { option: req.option }); break;
+      }
+      case "press": if (domain !== "button") throw new Error("That is not something to press."); await call("press"); break;
       case "open": await call(domain === "valve" ? "open_valve" : "open_cover"); break;
       case "close": await call(domain === "valve" ? "close_valve" : "close_cover"); break;
       default: throw new Error("unknown action");
@@ -781,6 +838,16 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       return { ...base, kind: "robot", state, ...(domain === "lawn_mower" ? { mower: true } : {}), ...(typeof a.battery_level === "number" ? { battery: Math.round(a.battery_level) } : {}) };
     }
     case "valve": return { ...base, kind: "valve", open: s?.state === "open" || s?.state === "opening" };
+    case "level": {
+      const n = Number(s?.state), min = Number(a.min ?? 0), max = Number(a.max ?? 100), step = Number(a.step ?? 1) || 1;
+      return { ...base, available: base.available && Number.isFinite(n), kind: "level", value: Number.isFinite(n) ? n : min, min, max, step, ...(a.unit_of_measurement ? { unit: String(a.unit_of_measurement) } : {}) };
+    }
+    case "choice": {
+      const options = Array.isArray(a.options) ? a.options.map(String) : [];
+      return { ...base, available: base.available && options.length > 0, kind: "choice", value: String(s?.state ?? ""), options };
+    }
+    // A button has no state of its own: Home Assistant only keeps when it was last pressed ("unknown" = never).
+    case "press": return { ...base, available: !!s && s.state !== "unavailable", kind: "press" };
     case "water": {
       const num = (v: unknown) => (typeof v === "number" ? v : undefined);
       return { ...base, kind: "water", current: num(a.current_temperature), target: num(a.temperature), mode: String(a.operation_mode ?? s?.state ?? ""), modes: Array.isArray(a.operation_list) ? (a.operation_list as string[]) : [], min: num(a.min_temp), max: num(a.max_temp) };

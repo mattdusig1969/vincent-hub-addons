@@ -58,11 +58,11 @@ const SCHEMA = {
     whole: { type: "BOOLEAN", description: "True only when the scene is for the whole home (everything off, good night, leaving)." },
     steps: { type: "ARRAY", items: { type: "OBJECT", properties: {
       handle: { type: "STRING" },
-      do: { type: "STRING", enum: ["on", "off", "dim", "open", "close", "lock", "play", "stop", "input", "start", "dock"] },
-      level: { type: "NUMBER", description: "For dim: brightness 1 to 100." },
+      do: { type: "STRING", enum: ["on", "off", "dim", "open", "close", "lock", "play", "stop", "input", "start", "dock", "set", "choose", "press"] },
+      level: { type: "NUMBER", description: "For dim: brightness 1 to 100. For set: the number, within the range that setting lists." },
       music: { type: "STRING", description: "For play: what to play, as the person named it (a station, a channel, an artist, a playlist)." },
       from: { type: "STRING", enum: ["siriusxm", "spotify", "radio", "amazon", "favourites"], description: "For play: the service, only if the person named one." },
-      input: { type: "STRING", description: "For input: one of that TV's or box's listed inputs or apps, exactly as listed." },
+      input: { type: "STRING", description: "For input: one of that TV's or box's listed inputs or apps, exactly as listed. For choose: one of that setting's listed choices, exactly as listed." },
       volume: { type: "NUMBER", description: "For play: volume 0 to 100, only if the person asked for one." },
     }, required: ["handle", "do"] } },
     says: { type: "ARRAY", items: { type: "STRING" }, description: "One or two short commands the household would naturally say to a host to get this, lower case, as an instruction, naming the room when the scene is for one room: \"play country in the living room\", \"movie time in the family room\", \"lock up for the night\". Never just the scene's name: that always works already." },
@@ -108,6 +108,9 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     if (c.kind === "lock") return "lock";
     if (c.kind === "robot") return "start, dock (send it home)";
     if (c.kind === "valve") return "water off (close), water on (open)";
+    if (c.kind === "level") return `a setting that is a number: set (level ${c.min} to ${c.max}${c.unit ? ` ${c.unit}` : ""})`;
+    if (c.kind === "choice") return `a setting with choices: choose (input: ${c.options.slice(0, 20).join(" | ")})`;
+    if (c.kind === "press") return "a button: press";
     if (c.kind === "media" && isScreen(c)) { const list = inputs.get(c.id) ?? []; return `a TV or TV box: on, off${list.length ? `, input (${list.slice(0, 40).join(" | ")})` : ""}`; }
     return "a speaker: play, stop";
   };
@@ -147,6 +150,9 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     else if (c.kind === "cover") { if (act === "close") step = { id: c.id, action: "close" }; else if (act === "open") step = { id: c.id, action: "open" }; }
     else if (c.kind === "robot") { if (act === "start" || act === "dock") step = { id: c.id, action: act }; }
     else if (c.kind === "valve") { if (act === "close" || act === "open") step = { id: c.id, action: act }; }
+    else if (c.kind === "level") { const n = Number(s.level); if (act === "set" && Number.isFinite(n)) step = { id: c.id, action: "set", value: Math.min(c.max, Math.max(c.min, n)) }; }
+    else if (c.kind === "choice") { const o = c.options.find((x) => x.toLowerCase() === String(s.input ?? "").toLowerCase()); if (act === "choose" && o) step = { id: c.id, action: "choose", option: o }; }
+    else if (c.kind === "press") { if (act === "press") step = { id: c.id, action: "press" }; }
     else if (c.kind === "lock") { if (act === "lock") step = { id: c.id, action: "lock" }; else missing.push(`${name}: a scene never unlocks a door`); }
     else if (c.kind === "media" && isScreen(c)) {
       if (act === "off") step = { id: c.id, action: "off" };

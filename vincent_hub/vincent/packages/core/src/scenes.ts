@@ -449,6 +449,9 @@ export function stepWords(step: ControlRequest, devices: Device[]): string {
     case "close": return `${name} closed`;
     case "target": return `${name} to ${step.value}°`;
     case "lock": return `${name} locked`;
+    case "set": return `${name} to ${step.value}${p.c.kind === "level" && p.c.unit ? (p.c.unit.length > 2 ? ` ${p.c.unit}` : p.c.unit) : ""}`;
+    case "choose": return `${name}: ${step.option ?? ""}`;
+    case "press": return `${name} pressed`;
     default: return "";
   }
 }
@@ -486,6 +489,8 @@ export function stepHolds(step: ControlRequest, c: Control): boolean {
     case "cover": return step.action === "open" ? c.open : step.action === "close" ? !c.open : false;
     case "lock": return step.action === "lock" && c.locked;
     case "climate": return step.action === "target" && c.target === step.value;
+    case "level": return step.action === "set" && c.value === step.value;
+    case "choice": return step.action === "choose" && c.value === step.option;
     default: return false;
   }
 }
@@ -505,10 +510,10 @@ export function sceneHolds(scene: Pick<Scene, "steps">, devices: Device[]): bool
 }
 
 /** Can a scene set this control at all? Thermostats and cameras are not for scenes (yet). */
-export const sceneCan = (c: Control) => c.kind === "light" || c.kind === "switch" || c.kind === "cover" || c.kind === "lock" || c.kind === "media" || c.kind === "robot" || c.kind === "valve";
+export const sceneCan = (c: Control) => c.kind === "light" || c.kind === "switch" || c.kind === "cover" || c.kind === "lock" || c.kind === "media" || c.kind === "robot" || c.kind === "valve" || c.kind === "level" || c.kind === "choice" || c.kind === "press";
 
 /** What a scene may ask of each kind of thing. No "unlock": a scene never opens a door. */
-const FITS: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], cover: ["open", "close"], lock: ["lock"], media: ["play", "pause", "on", "off"], robot: ["start", "dock"], valve: ["open", "close"] };
+const FITS: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], cover: ["open", "close"], lock: ["lock"], media: ["play", "pause", "on", "off"], robot: ["start", "dock"], valve: ["open", "close"], level: ["set"], choice: ["choose"], press: ["press"] };
 export const stepFits = (step: ControlRequest, c: Control) => (FITS[c.kind] ?? []).includes(step.action);
 
 /** The step that would put this control back the way it is right now. Never an unlock: a scene must not open a door. */
@@ -526,6 +531,8 @@ export function stepNow(c: Control): ControlRequest | undefined {
     case "lock": return c.locked ? { id: c.id, action: "lock" } : undefined;
     case "robot": return { id: c.id, action: c.state === "working" ? "start" : "dock" };
     case "valve": return { id: c.id, action: c.open ? "open" : "close" };
+    case "level": return { id: c.id, action: "set", value: c.value };
+    case "choice": return c.value ? { id: c.id, action: "choose", option: c.value } : undefined;
     default: return undefined;
   }
 }

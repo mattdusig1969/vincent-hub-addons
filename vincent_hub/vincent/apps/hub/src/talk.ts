@@ -186,6 +186,9 @@ function stateOf(c: Control): string {
     }
     case "robot": return `${c.mower ? "robot mower" : "robot vacuum"}: ${{ working: c.mower ? "mowing" : "cleaning", docked: "docked", returning: "heading back to its dock", paused: "paused", idle: "idle", error: "STUCK, needs help" }[c.state]}${c.battery !== undefined ? `, battery ${c.battery}%` : ""}`;
     case "valve": return `water valve ${c.open ? "open" : "CLOSED"}`;
+    case "level": return `setting, now ${c.value}${c.unit ? ` ${c.unit}` : ""} (can be ${c.min} to ${c.max})`;
+    case "choice": return `setting, now "${c.value}" (choices: ${c.options.slice(0, 12).join(", ")})`;
+    case "press": return "a button to press";
     case "water": return `water heater ${c.current ?? "?"}° now, set to ${c.target ?? "?"}°${c.mode ? `, ${c.mode}` : ""}`;
     case "humidity": return `${c.dry ? "dehumidifier" : "humidifier"} ${c.on ? "on" : "off"}${c.target !== undefined ? `, keeping ${c.target}%` : ""}${c.current !== undefined ? `, room at ${c.current}%` : ""}`;
     default: return "";
@@ -245,9 +248,10 @@ const TOOLS = [{ functionDeclarations: [
   { name: "control", description: "Change one device. Use the handle from THE HOUSE NOW. Cannot unlock or open anything.",
     parameters: { type: "OBJECT", properties: {
       handle: { type: "STRING", description: "The device's handle, like c3." },
-      action: { type: "STRING", enum: ["on", "off", "brightness", "pause", "play", "next", "volume", "target", "mode", "lock", "close", "arm", "start", "dock", "humidity"], description: "on/off for lights, plugs, fans, humidifiers, TVs and TV boxes; brightness (value 1-100) for lights; pause, play (resume), next, volume (value 0-100) for music and TV; target (value = degrees) and mode for thermostats, target for water heaters; humidity (value = percent) for humidifiers; lock for locks; close for garage doors, shades and water valves (turning the water off); start, pause and dock (send it home) for robot vacuums and mowers; arm (with alarm_mode) for the alarm. The alarm can never be turned off by asking. Sensors only report; there is nothing to do to them." },
+      action: { type: "STRING", enum: ["on", "off", "brightness", "pause", "play", "next", "volume", "target", "mode", "lock", "close", "arm", "start", "dock", "humidity", "set", "choose", "press"], description: "set (value) for a setting that is a number, choose (option: one of its choices, exactly as listed) for a setting with choices, press for a button; on/off for lights, plugs, fans, humidifiers, TVs and TV boxes; brightness (value 1-100) for lights; pause, play (resume), next, volume (value 0-100) for music and TV; target (value = degrees) and mode for thermostats, target for water heaters; humidity (value = percent) for humidifiers; lock for locks; close for garage doors, shades and water valves (turning the water off); start, pause and dock (send it home) for robot vacuums and mowers; arm (with alarm_mode) for the alarm. The alarm can never be turned off by asking. Sensors only report; there is nothing to do to them." },
       value: { type: "NUMBER", description: "The brightness, volume or temperature, when the action needs one." },
       mode: { type: "STRING", enum: CLIMATE_MODES.map((m) => m.id), description: "For a thermostat's mode." },
+      option: { type: "STRING", description: "For choose: one of that setting's choices, exactly as listed." },
       alarm_mode: { type: "STRING", enum: ["home", "away", "night"], description: "For arm: home = Stay (people inside), away, or night." },
     }, required: ["handle", "action"] } },
   { name: "room_lights", description: "Turn every light in a room on or off, or to one brightness, in one step (use this, not control, for a room's lights or all the lights).",
@@ -325,7 +329,7 @@ const TOOLS = [{ functionDeclarations: [
   { name: "add_to_list", description: "Add one thing to one of the home's lists.",
     parameters: { type: "OBJECT", properties: { list: { type: "STRING", description: "The list's name, as in THE HOUSE NOW." }, item: { type: "STRING" } }, required: ["list", "item"] } },
 ] }];
-const ALLOWED: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], media: ["on", "off", "pause", "play", "next", "volume"], climate: ["target", "mode"], lock: ["lock"], cover: ["close"], alarm: ["arm"], robot: ["start", "pause", "dock"], valve: ["close"], water: ["target"], humidity: ["on", "off", "humidity"] };
+const ALLOWED: Record<string, string[]> = { light: ["on", "off", "brightness"], switch: ["on", "off"], media: ["on", "off", "pause", "play", "next", "volume"], climate: ["target", "mode"], lock: ["lock"], cover: ["close"], alarm: ["arm"], robot: ["start", "pause", "dock"], valve: ["close"], level: ["set"], choice: ["choose"], press: ["press"], water: ["target"], humidity: ["on", "off", "humidity"] };
 const SAFETY = ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"].map((category) => ({ category, threshold: "BLOCK_LOW_AND_ABOVE" }));
 
 /** For a second try after a harmless answer was stopped: unkindness is judged a little less strictly (a host telling its own sad story trips the strictest setting); everything else stays as strict. */
@@ -714,6 +718,18 @@ export class Talk {
       const words = controlWords(label, "alarm", "arm", undefined, mode);
       this.deps.say(`${words}, by asking the host`, "alarm");
       return { ok: true, did: words };
+    }
+    if (c.kind === "level" || c.kind === "choice" || c.kind === "press") {
+      // Never a setting on something that guards the house: a button on a lock or a garage door is pressed by hand.
+      if (d.category === "security") return { ok: false, error: `For safety, ${label} is changed by hand in the app.` };
+      let req: ControlRequest;
+      if (c.kind === "level") { if (value === undefined) return { ok: false, error: "A number is needed for that." }; req = { id: c.id, action: "set", value: Math.min(c.max, Math.max(c.min, value)) }; }
+      else if (c.kind === "choice") { const o = c.options.find((x) => x.toLowerCase() === String(args.option ?? "").toLowerCase()); if (!o) return { ok: false, error: `${label} can be: ${c.options.slice(0, 12).join(", ")}.` }; req = { id: c.id, action: "choose", option: o }; }
+      else req = { id: c.id, action: "press" };
+      await this.deps.control(req);
+      const did = c.kind === "level" ? `Set ${label} to ${req.value}${c.unit ? ` ${c.unit}` : ""}` : c.kind === "choice" ? `Set ${label} to ${req.option}` : `Pressed ${label}`;
+      this.deps.say(`${did}, by asking the host`, ruleFor(c.kind) ?? "settings");
+      return { ok: true, did };
     }
     const req: ControlRequest = { id: c.id, action: action as ControlRequest["action"], ...(value !== undefined ? { value: action === "target" ? Math.round(value) : Math.max(0, Math.min(100, Math.round(value))) } : {}), ...(action === "mode" ? { mode: String(args.mode ?? "") } : {}) };
     await this.deps.control(req);

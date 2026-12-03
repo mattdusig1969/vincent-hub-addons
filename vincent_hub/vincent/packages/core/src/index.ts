@@ -59,6 +59,8 @@ interface ControlBase {
   available: boolean;
   /** When it last changed (ISO time), so the home screen can lead with what just happened. */
   changed?: string;
+  /** A lesser setting: kept on the device's own page and off its card, so the card stays short. */
+  more?: boolean;
 }
 
 export type Control =
@@ -152,6 +154,12 @@ export type Control =
       battery?: number;
     })
   | (ControlBase & { kind: "valve"; open: boolean })
+  /** A setting that is a number between two ends: a bed's firmness, a sprinkler's minutes. */
+  | (ControlBase & { kind: "level"; value: number; min: number; max: number; step: number; unit?: string })
+  /** A setting chosen from a short list: a bed's position, a washer's program. */
+  | (ControlBase & { kind: "choice"; value: string; options: string[] })
+  /** Something done at a press, with nothing to show afterwards: "Run now", "Find my remote". */
+  | (ControlBase & { kind: "press" })
   | (ControlBase & {
       /** A water heater. */
       kind: "water"; current?: number; target?: number; mode: string;
@@ -183,7 +191,9 @@ export type Action =
   | "open" | "close"
   | "key"
   /** A robot: start working, pause, go back to its dock. A fan: its speed (value). A humidifier: the humidity it keeps (value). */
-  | "start" | "dock" | "speed" | "humidity";
+  | "start" | "dock" | "speed" | "humidity"
+  /** A general setting: a number (value), a choice from its list (option), or a press. */
+  | "set" | "choose" | "press";
 
 /** The keys of a TV remote, in our own words. The hub turns each into what the TV's maker calls it. */
 export const REMOTE_KEYS = ["up", "down", "left", "right", "select", "back", "home", "playpause", "rewind", "forward", "volup", "voldown"] as const;
@@ -207,6 +217,8 @@ export interface ControlRequest {
   zone?: string;
   /** For a light: the colour (0xRRGGBB) or the white (kelvin) to show. With "color" / "white", or along with "brightness". */
   rgb?: number; kelvin?: number;
+  /** For "choose": which of the setting's options. */
+  option?: string;
   /** For a speaker in a scene: what "play" starts. `value` is then the volume. */
   item?: { kind: string; id: string; title: string };
 }
@@ -569,6 +581,7 @@ export const RULES = [
   { id: "alarm", name: "The alarm", kinds: ["alarm"] },
   { id: "doors", name: "Garage doors and shades", kinds: ["cover"] },
   { id: "robots", name: "Robot vacuums, mowers and water valves", kinds: ["robot", "valve"] },
+  { id: "settings", name: "Other settings: beds, sprinklers, appliances", kinds: ["level", "choice", "press"] },
   { id: "announce", name: "Announcements to other rooms", kinds: [] },
   { id: "call", name: "Video calls between rooms", kinds: [] },
   { id: "talk", name: "Talking to the host", kinds: [] },
@@ -604,6 +617,9 @@ export function controlWords(name: string, kind: string, action: string, value?:
     case "dock": return `Sent ${name} back to its dock`;
     case "speed": return `Set ${name} to speed ${value}%`;
     case "humidity": return `Set ${name} to ${value}% humidity`;
+    case "set": return `Set ${name} to ${value}`;
+    case "choose": return `Changed ${name}`;
+    case "press": return `Pressed ${name}`;
     default: return "";
   }
 }
