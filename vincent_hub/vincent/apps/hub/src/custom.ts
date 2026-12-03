@@ -53,7 +53,7 @@ export class CustomPart {
   private async install(): Promise<void> {
     const { domain, zip: url, layout, what, tag } = this.part;
     if (await this.has()) return;
-    if (!existsSync(this.dir)) throw new Error(`This hub needs its latest update before ${what} can be added. Update it under Settings, Home, then try again.`);
+    if (!existsSync(this.dir)) throw new Error(`This hub needs its latest update before ${what} can be added. Update it under Settings, Updates, then try again.`);
     const parts = join(this.dir, "custom_components"), into = join(parts, domain);
     if (!existsSync(join(into, "manifest.json"))) {
       console.log(`[${tag}] fetching ${domain} ${url.split("/").slice(-2, -1)[0] ?? ""}`);
