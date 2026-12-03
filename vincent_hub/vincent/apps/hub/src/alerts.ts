@@ -25,7 +25,11 @@ export class Alerts {
   register(device: string, token: unknown): boolean {
     const t = typeof token === "string" && /^[0-9a-f]{32,400}$/i.test(token) ? token.toLowerCase() : "";
     if (!t) return false;
-    if (this.regs[device]?.token !== t) { this.regs[device] = { token: t, at: Date.now() }; this.save(); console.log(`[alerts] ${device.slice(0, 6)} can be sent notifications`); }
+    if (this.regs[device]?.token !== t) {
+      // The same phone under an older name (it joined again, or the app was put on afresh): one entry, or it is told twice.
+      for (const [other, r] of Object.entries(this.regs)) if (other !== device && r.token === t) delete this.regs[other];
+      this.regs[device] = { token: t, at: Date.now() }; this.save(); console.log(`[alerts] ${device.slice(0, 6)} can be sent notifications`);
+    }
     return true;
   }
   forget(device: string) { if (this.regs[device]) { delete this.regs[device]; this.save(); } }
@@ -34,7 +38,9 @@ export class Alerts {
 
   /** Sends to the named devices (none named = every one that can be reached). Returns how many it reached. */
   async send(to: string[], title: string, body: string, scene?: string): Promise<number> {
-    const who = (to.length ? to : Object.keys(this.regs)).filter((d) => this.regs[d]);
+    // One per phone: two entries with the same token are the same phone, and it is told once.
+    const seen = new Set<string>();
+    const who = (to.length ? to : Object.keys(this.regs)).filter((d) => this.regs[d] && !seen.has(this.regs[d].token) && !!seen.add(this.regs[d].token));
     const payload = { aps: { alert: { title, body } }, ...(scene ? { scene } : {}) };
     let reached = 0;
     await Promise.all(who.map(async (d) => {

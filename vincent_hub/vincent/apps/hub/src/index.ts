@@ -116,13 +116,16 @@ const isOffScene = (x: Scene) => x.auto === "off" || (x.id === "everything-off" 
 const offSteps = (x: Scene, all: Device[]) => { const out = new Set(x.except ?? []), own = x.auto === "off" ? x.steps : []; return [...everythingOff(all).filter((a) => !out.has(a.id) && !own.some((o) => o.id === a.id)), ...own]; };
 const scenesNow = async (): Promise<Scene[]> => { const list = store.scenes(); if (!list.some(isOffScene)) return list; const all = await devices.all(); return list.map((x) => (isOffScene(x) ? { ...x, auto: "off" as const, steps: offSteps(x, all) } : x)); };
 const intercom = new Intercom((id) => store.rooms().find((r) => r.id === id)?.name ?? "");
+/** A notification's first line. An alert's own name says the same thing as its words, so it is not used: the words are the second line. */
+const ALERT_TITLE = "Alert from Vincent";
+const alertTitle = (s: Scene) => (!s.steps.length && !s.announce ? ALERT_TITLE : s.name);
 /**
  * A scene runs: what it says aloud, its notification, then what it sets (and, if it lasts a while, when it puts things
  * back). Used for a tap, a time of day and something happening alike, so all three do the same.
  */
 function sceneFires(s: Scene, why: string): Promise<{ done: number; failed: number; undo: string }> {
   sceneSays(s);
-  if (s.notify?.text) alerts.send(s.notify.to, s.name, s.notify.text, s.id).catch((e: Error) => console.log(`[scenes] "${s.name}" could not notify: ${e.message}`));
+  if (s.notify?.text) alerts.send(s.notify.to, alertTitle(s), s.notify.text, s.id).catch((e: Error) => console.log(`[scenes] "${s.name}" could not notify: ${e.message}`));
   return scenes.run(s.steps, s.lasts ? { scene: s.id, name: s.name, minutes: s.lasts } : undefined)
     .then((r) => { if (s.steps.length) console.log(`[scenes] "${s.name}" ran (${why}): ${r.done} set${r.failed ? `, ${r.failed} did not answer` : ""}`); return r; });
 }
@@ -867,7 +870,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (says_) sceneSays({ name: saved?.name ?? "A scene being tried", announce: says_ });
     // Its notification too: the saved scene's, or (trying one out) the one being made, so it can be seen to arrive.
     const tell = saved?.notify ?? (b.id ? undefined : cleanNotify(b.notify));
-    if (tell) alerts.send(tell.to, saved?.name ?? (String(b.name ?? "").trim().slice(0, 30) || "Vincent"), tell.text, saved?.id).catch(() => {});
+    if (tell) alerts.send(tell.to, saved ? alertTitle(saved) : ALERT_TITLE, tell.text, saved?.id).catch(() => {});
     // The owner's rules hold inside a scene too: the parts this device may not control are left out.
     const all = await devices.all(), kindOfStep = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? "";
     const allowed = steps.filter((st) => !barred(kindOfStep(st.id)));
