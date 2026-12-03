@@ -126,6 +126,17 @@ export class Cameras {
     return () => live.listeners.delete(fn);
   }
 
+  /**
+   * For a phone away from home, which cannot hold the event stream open: what was said from `from` on, asked again and
+   * again. `over` once the session has ended (or was never there).
+   */
+  since(id: string, from: number): { events: LiveEvent[]; next: number; over: boolean } {
+    const live = this.lives.get(id);
+    if (!live) return { events: [{ type: "end" }], next: from, over: true };
+    const n = Math.max(0, Math.min(live.sent.length, Math.floor(from) || 0));
+    return { events: live.sent.slice(n), next: live.sent.length, over: false };
+  }
+
   stop(id: string): void {
     const live = this.lives.get(id);
     if (!live) return;

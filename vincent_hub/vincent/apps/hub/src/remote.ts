@@ -43,7 +43,7 @@ export const needsConfirm = (c: Control, action: string): boolean => action === 
 
 /** Never from away, whatever the service lets through (it has the same list): wiping or setting up the home, joining a
  *  phone, moving the home, adding Matter devices, the live event stream, live camera video. */
-const HOME_ONLY = [/^\/api\/erase\b/, /^\/api\/pair\b/, /^\/api\/setup\b/, /^\/api\/backup\b/, /^\/api\/restore\b/, /^\/api\/matter\b/, /^\/api\/events\b/, /^\/api\/cameras\/live\b/, /^\/api\/cameras\/[^/]+\/live\b/, /^\/api\/cameras\/[^/]+\/frame\b/, /^\/api\/update\b/];
+const HOME_ONLY = [/^\/api\/erase\b/, /^\/api\/pair\b/, /^\/api\/setup\b/, /^\/api\/backup\b/, /^\/api\/restore\b/, /^\/api\/matter\b/, /^\/api\/events\b/, /^\/api\/cameras\/live\/[^/]+\/events\b/, /^\/api\/cameras\/[^/]+\/frame\b/, /^\/api\/update\b/];
 
 /** What a phone away from home is shown for one control: a small value, never more than the screen needs. */
 export function valueOf(c: Control): unknown {
@@ -379,7 +379,9 @@ export class Remote {
     this.handled++;
     try {
       const r = await fetch(`http://127.0.0.1:${this.d.localPort ?? 8870}${path}`, { method, headers: { Authorization: `Bearer ${key}`, "X-Vincent-Away": "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) }, body: method === "POST" ? String(m.body ?? "{}") : undefined, signal: AbortSignal.timeout(12_000) });
-      let text = await r.text();
+      // A picture (a camera's still) travels as text: base64, with its kind, for the app to turn back into a picture.
+      const type = r.headers.get("content-type") ?? "";
+      let text = /^image\//.test(type) ? JSON.stringify({ picture: { type: type.split(";")[0], data: Buffer.from(await r.arrayBuffer()).toString("base64") } }) : await r.text();
       if (text.length > 3_400_000) text = JSON.stringify({ error: "That answer is too big to send away from home." });
       await answer(r.status, text);
       if (method === "POST") this.changed();

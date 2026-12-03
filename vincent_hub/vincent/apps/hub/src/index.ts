@@ -1096,7 +1096,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (cam && m === "GET" && cam[2] === "live") return json(res, 200, await cameras.config(cam[1]));
   if (cam && m === "POST" && cam[2] === "live") return json(res, 200, { session: await cameras.start(cam[1], String((await body(req)).sdp ?? "")) });
-  const live = /^\/api\/cameras\/live\/([a-f0-9]+)\/(events|candidate|stop)$/.exec(path);
+  const live = /^\/api\/cameras\/live\/([a-f0-9]+)\/(events|poll|candidate|stop)$/.exec(path);
+  // A phone away from home asks for the handshake's answers again and again instead of holding a stream open.
+  if (live && m === "GET" && live[2] === "poll") return json(res, 200, cameras.since(live[1], Number(new URL(req.url ?? "/", "http://hub").searchParams.get("from") ?? 0)));
   if (live && m === "GET" && live[2] === "events") {
     res.writeHead(200, { ...CORS, "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
     const off = cameras.listen(live[1], (e) => res.write(`data: ${JSON.stringify(e)}\n\n`));
