@@ -319,7 +319,8 @@ export class Devices {
         name: plain || alarm || tv || d.name_by_user || d.name || d.model || "Unnamed device",
         makerName: plain || alarm || tv || d.name_by_user || d.name || d.model || "Unnamed device",
         maker: madeBy || (integration === "generic" ? "Camera" : (MAKER[integration] && String(d.manufacturer ?? "").replace(/\W/g, "").toLowerCase() === integration.replace(/_/g, "") ? MAKER[integration] : d.manufacturer || MAKER[integration] || titled(integration))),
-        model: d.model || "",
+        // Some makers report no model and say so in a word: that word is not a model.
+        model: /^(unknown|n\/a|none|null)$/i.test(String(d.model ?? "").trim()) ? "" : d.model || "",
         category: best!.category,
         status: "found",
         needs: "ready",

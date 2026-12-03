@@ -431,7 +431,8 @@ const find = (devices: Device[], id: string): Part | undefined => {
   return undefined;
 };
 /** What to call one control in a sentence: its own name, or its device's when the device is just the one thing. */
-export const partName = (p: { c: Control; d: Device }) => (p.d.controls.length === 1 ? p.d.name : p.c.name);
+/** A part by the name people know it by. A general setting says whose it is ("Master Bed Matt Firmness"): "Position" alone could be anything's. */
+export const partName = (p: { c: Control; d: Device }) => (p.d.controls.length === 1 ? p.d.name : p.c.kind === "level" || p.c.kind === "choice" || p.c.kind === "press" ? `${p.d.name} ${p.c.name}` : p.c.name);
 
 /** One step in plain words: "Reading lamp at 20%". Empty when the control is gone. */
 export function stepWords(step: ControlRequest, devices: Device[]): string {
@@ -450,7 +451,7 @@ export function stepWords(step: ControlRequest, devices: Device[]): string {
     case "target": return `${name} to ${step.value}°`;
     case "lock": return `${name} locked`;
     case "set": return `${name} to ${step.value}${p.c.kind === "level" && p.c.unit ? (p.c.unit.length > 2 ? ` ${p.c.unit}` : p.c.unit) : ""}`;
-    case "choose": return `${name}: ${step.option ?? ""}`;
+    case "choose": return `${name} to ${(step.option ?? "").replace(/[_-]+/g, " ")}`;
     case "press": return `${name} pressed`;
     default: return "";
   }
