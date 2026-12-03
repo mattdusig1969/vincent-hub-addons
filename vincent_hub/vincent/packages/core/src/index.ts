@@ -73,7 +73,8 @@ export type Control =
     })
   | (ControlBase & { kind: "switch"; on: boolean; /** A fan that has speeds: how fast now, 1 to 100 (0 when off). */ speed?: number })
   | (ControlBase & {
-      kind: "media"; state: "playing" | "paused" | "idle" | "off"; /** The TV or box is switched on (Home Assistant says "on"), though nothing is "playing": a game console or an input showing. */ powered?: boolean; title?: string; artist?: string; album?: string; volume?: number;
+      kind: "media"; state: "playing" | "paused" | "idle" | "off";
+      /** What Vincent itself last started here ("kind:id" of the item), while it is still what plays; "" when something else took over. Absent from an older hub. */ started?: string; /** The TV or box is switched on (Home Assistant says "on"), though nothing is "playing": a game console or an input showing. */ powered?: boolean; title?: string; artist?: string; album?: string; volume?: number;
       /** True when its sound can only be turned up or down a step at a time (a TV whose sound comes from a soundbar): there is no level to show or set. */
       volumeSteps?: boolean;
       /** Address of the cover art on the hub; changes when the art does. */

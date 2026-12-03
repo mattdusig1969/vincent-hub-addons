@@ -100,6 +100,20 @@ interface Zone { name: string; main: string; bypass?: string; trouble?: string }
 // A contact sensor whose name says neither door nor window comes with no kind at all: it is still an opening.
 const ZONE_KIND: Record<string, AlarmZone["kind"]> = { door: "door", garage_door: "door", opening: "door", window: "window", motion: "motion", occupancy: "motion", presence: "motion", smoke: "smoke", carbon_monoxide: "smoke", gas: "smoke", moisture: "water" };
 
+/**
+ * What Vincent itself last started on each player, by entity: the item ("kind:id") and when. It stands until the
+ * player stops, or (an Echo) someone asks it out loud to play something else, or Vincent starts something new there.
+ */
+const started = new Map<string, { key: string; at: number }>();
+export function startedOn(entityId: string, kind: string, id: string): void { started.set(entityId, { key: `${kind}:${id}`, at: Date.now() }); }
+function stillStarted(entityId: string, st: string, a: Record<string, any>): string {
+  const r = started.get(entityId);
+  if (!r) return "";
+  const settled = Date.now() - r.at > 20_000; // a player passes through idle on its way to playing
+  const spoke = Number(a.last_called_timestamp ?? 0) > r.at + 2000 && /^(play|shuffle|put on|start|listen)/i.test(String(a.last_called_summary ?? ""));
+  if (spoke || (settled && (st === "off" || st === "idle"))) { started.delete(entityId); return ""; }
+  return r.key;
+}
 export function askedToPlay(entityId: string, title: string, from: string, was: string): void { asked.set(entityId, { title, from, was, at: Date.now() }); }
 
 export class Devices {
@@ -705,7 +719,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const stale = !!ask && st === "playing" && Date.now() - ask.at < 30 * 60_000 && String(a.media_title ?? "") === ask.was;
       if (ask && !stale && (Date.now() - ask.at > 15_000 || String(a.media_title ?? "") !== ask.was)) asked.delete(s!.entity_id);
       return {
-        ...base, kind: "media", state: st, ...(s?.state === "on" ? { powered: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
+        ...base, kind: "media", state: st, started: s ? stillStarted(s.entity_id, st, a) : "", ...(s?.state === "on" ? { powered: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
         // A TV playing through a soundbar or receiver cannot be set to a level, only stepped up and down: the level it reports is not the one heard.
         ...(stepsOnly(a) ? { volumeSteps: true } : { volume: (() => {
           if (typeof a.volume_level === "number") { const v = Math.round(a.volume_level * 100); if (s) lastVolume.set(s.entity_id, v); return v; }

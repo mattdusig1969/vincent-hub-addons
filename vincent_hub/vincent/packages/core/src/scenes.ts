@@ -479,6 +479,8 @@ export function stepHolds(step: ControlRequest, c: Control): boolean {
       if (step.action === "on") return c.state !== "off";
       if (step.action === "off") return c.state === "off";
       if (step.action === "play" && step.item?.kind === "input" && c.library === "none") return c.state !== "off" && (c.source === step.item.id || c.app === step.item.id);
+      // Music the scene chose: lit only while that is still what plays, not whenever the speaker plays something.
+      if (step.action === "play" && step.item && step.item.kind !== "input" && c.started !== undefined) return c.state === "playing" && c.started === `${step.item.kind}:${step.item.id}`;
       return step.action === "pause" ? c.state !== "playing" : step.action === "play" ? c.state === "playing" : false;
     case "switch": return step.action === "off" ? !c.on : step.action === "on" ? c.on : false;
     case "cover": return step.action === "open" ? c.open : step.action === "close" ? !c.open : false;

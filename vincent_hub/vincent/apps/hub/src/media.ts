@@ -8,7 +8,7 @@
  *
  * Internet radio: the public Radio Browser directory. No account, no key.
  */
-import { askedToPlay, GROUPING } from "./devices.ts";
+import { askedToPlay, GROUPING, startedOn } from "./devices.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -423,6 +423,7 @@ export class Media {
     if (item.art && /^\/api\//.test(item.art)) this.lastArt.set(controlId, item.art); else this.lastArt.delete(controlId);
     const id = String(item.id ?? "");
     if (!id) throw new Error("Nothing was chosen to play.");
+    if (item.kind !== "input") startedOn(p.entityId, String(item.kind ?? ""), id);
     const play = (type: string, content: string) => this.ha.service("media_player", "play_media", p.entityId, { media_content_type: type, media_content_id: content });
     if (p.integration === ECHO) {
       const title = String(item.title ?? id).slice(0, 120);
