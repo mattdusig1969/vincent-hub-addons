@@ -58,14 +58,16 @@ export class Network {
     const found = await Promise.all([...lg].map(async (ip) => ((await this.lgAt(ip)) ? ip : "")));
     return found.filter(Boolean);
   }
+  /** The addresses of Control4 controllers on the home network: the controller answers when asked for by name. */
+  control4s(): Promise<string[]> { return this.ask("c4:director", 2500, /c4:director/i); }
   /** Asks the home network who offers a service (the way TVs and speakers announce themselves); the addresses that answer. */
-  private ask(service: string, ms: number): Promise<string[]> {
+  private ask(service: string, ms: number, only?: RegExp): Promise<string[]> {
     return new Promise((ok) => {
       const from = new Set<string>();
       const sock = createSocket({ type: "udp4", reuseAddr: true });
       const done = () => { try { sock.close(); } catch { /* closed */ } ok([...from]); };
       sock.on("error", done);
-      sock.on("message", (_m, r) => from.add(r.address));
+      sock.on("message", (m, r) => { if (!only || only.test(m.toString())) from.add(r.address); });
       const q = Buffer.from(`M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: ${service}\r\n\r\n`);
       sock.bind(() => { for (const at of [0, 600, 1200]) setTimeout(() => { try { sock.send(q, 1900, "239.255.255.250"); } catch { /* closed */ } }, at); });
       setTimeout(done, ms);

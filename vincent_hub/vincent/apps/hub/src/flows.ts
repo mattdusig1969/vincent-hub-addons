@@ -39,6 +39,10 @@ const WHY: Record<string, string> = {
 /** These always get our word, whatever the maker calls them: nobody at home says "host". */
 /** Where a maker's own wording leaves people guessing, ours: by driver, then by the field's name. */
 const PLAINER: Record<string, Record<string, { label: string; help: string; required?: boolean }>> = {
+  control4: {
+    username: { label: "Control4 account email", help: "The email you sign in to the Control4 app with." },
+    password: { label: "Control4 account password", help: "The password for that same account. It goes to Control4 once, to prove the home is yours." },
+  },
   songpal: { endpoint: { label: "Address", help: "Type http:// then the device's address, then :10000/sony. For example http://192.168.1.42:10000/sony. The address is shown in the device's network settings." } },
   tuya: { user_code: { label: "User Code", help: "From the Smart Life or Tuya Smart app: Me, the gear, Account and Security. Letters and numbers, typed exactly." } },
   generic: {
@@ -242,6 +246,18 @@ export class Flows {
         if (!(next.kind === "form" && next.fields.some((f) => f.name === "host"))) return next;
       } else if (hosts.length > 1) {
         return this.which(step, hosts);
+      }
+    }
+    // The maker asks for the address together with a sign-in (Control4). The hub finds the address; the household types only the sign-in.
+    const hostAmong = step.kind === "form" && step.flow && !asksHost && step.fields.some((f) => f.name === "host" && f.type === "text");
+    if (hostAmong && this.hostsFor) {
+      const hosts = await this.hostsFor(driver).catch(() => [] as string[]);
+      if (hosts.length) {
+        const fields = step.fields.map((f): StepField => f.name !== "host" ? f : hosts.length === 1
+          ? { ...f, value: hosts[0], help: "Vincent found it on your home network. Leave this as it is." }
+          : { ...f, type: "choice", value: hosts[0], options: hosts.map((h) => ({ value: h, label: h })), help: `Vincent found more than one on your home network. The controller shows its address in its own network settings.` });
+        step = { ...step, fields };
+        const o = this.open.get(step.flow!); if (o) o.fields = fields; this.last.set(step.flow!, step);
       }
     }
     const lost = HOST_HELP[driver];
