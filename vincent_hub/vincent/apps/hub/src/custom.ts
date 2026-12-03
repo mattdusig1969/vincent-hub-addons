@@ -3,7 +3,7 @@
  * for the brand that needs one, then Home Assistant is restarted to load it. Amazon Echo (echo.ts) and Alarm.com use it.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HA } from "./ha.ts";
 
@@ -16,7 +16,8 @@ export interface Part {
   /** The release zip. Moved forward by hand, after trying it on the test hub. */
   zip: string;
   /** "nested" = the zip holds a folder named after the domain; "flat" = its files sit at the top. */
-  layout: "nested" | "flat";
+  /** "repo" = the whole project as its makers keep it: the part is inside, at custom_components/<domain>. */
+  layout: "nested" | "flat" | "repo";
   /** For the log and for messages: "Echo speakers", "an Alarm.com alarm". */
   what: string;
   tag: string;
@@ -65,7 +66,9 @@ export class CustomPart {
       mkdirSync(tmp, { recursive: true });
       try {
         await new Promise<void>((ok, fail) => execFile("unzip", ["-o", "-q", zip, "-d", tmp], (e) => (e ? fail(e) : ok())));
-        const from = layout === "nested" ? join(tmp, domain) : tmp;
+        // A whole project unpacks into one folder named after it; the part sits inside at custom_components/<domain>.
+        const inRepo = () => { for (const top of readdirSync(tmp)) { const at = join(tmp, top, "custom_components", domain); if (existsSync(join(at, "manifest.json"))) return at; } return join(tmp, "custom_components", domain); };
+        const from = layout === "nested" ? join(tmp, domain) : layout === "repo" ? inRepo() : tmp;
         if (!existsSync(join(from, "manifest.json"))) throw new Error("it was not what was expected");
         mkdirSync(parts, { recursive: true });
         rmSync(into, { recursive: true, force: true });

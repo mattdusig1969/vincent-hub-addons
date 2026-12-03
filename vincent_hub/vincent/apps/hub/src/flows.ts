@@ -195,9 +195,7 @@ export class Flows {
     const b = brand(brandId);
     if (!b) return stopped("Vincent does not know that brand.");
     if (b.how === "none" || !b.driver) return stopped(b.tips);
-    if (b.how === "link") return stopped(`${b.tips} Vincent cannot open that link for you yet.`);
-    // A maker that asks for an account of ours first (see credentials.ts): put on the hub before its sign-in starts.
-    if (this.credentials && (await this.credentials(b.driver).catch(() => "none")) === "refused") return stopped(`${b.name} has not approved Vincent to link accounts yet. It is on our list.`);
+
     const hassUrl = this.haUrl && host ? await this.haUrl(host).catch(() => undefined) : undefined;
     const prep = this.preparers[b.driver];
     if (prep && !(await prep.has())) {
@@ -211,7 +209,10 @@ export class Flows {
     return this.begin(b.driver, rooms, b.tips, b.name, hassUrl);
   }
   private async begin(driver: string, rooms: string[], tips?: string, name?: string, hassUrl?: string, searched = false): Promise<Step> {
-    const r = await this.ha.restRaw("POST", "/config/config_entries/flow", { handler: driver, show_advanced_options: false });
+    let r = await this.ha.restRaw("POST", "/config/config_entries/flow", { handler: driver, show_advanced_options: false });
+    // The maker asks every app to register first (credentials.ts): Vincent's registration is fetched, and the sign-in starts again.
+    if (r.body?.type === "abort" && /^missing_(credentials|configuration)$/.test(String(r.body.reason)) && this.credentials && (await this.credentials(driver).catch(() => "refused")) === "ok")
+      r = await this.ha.restRaw("POST", "/config/config_entries/flow", { handler: driver, show_advanced_options: false });
     let step = await this.read(r.body, driver, rooms, undefined, tips, name);
     if (step.flow && hassUrl) { const o = this.open.get(step.flow); if (o) o.hassUrl = hassUrl; }
     // The maker offers to search when the address is left empty. Then the search is simply done: nobody is shown an empty box to skip.

@@ -55,6 +55,16 @@ export async function remoteCall(op: string, body: unknown, timeout = 15_000): P
   } catch (e) { return { status: 0, j: { error: (e as Error).message } }; }
 }
 
+/** Vincent's registration with a maker that asks every app for one (api/link). Nothing when that maker has not approved Vincent yet, or the service cannot be reached. */
+export async function linkCredentials(driver: string): Promise<{ client_id: string; client_secret: string } | undefined> {
+  try {
+    const id = await who();
+    const r = await fetch(`${CLOUD}/api/link`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ driver }), signal: AbortSignal.timeout(12_000) });
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; client_id?: string; client_secret?: string };
+    return r.ok && j.ok && j.client_id && j.client_secret ? { client_id: j.client_id, client_secret: j.client_secret } : undefined;
+  } catch { return undefined; }
+}
+
 /** The home has had its share for today, or our service has stopped it. */
 export class CloudLimit extends Error {
   scope: string;

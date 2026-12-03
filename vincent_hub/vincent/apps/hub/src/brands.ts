@@ -12,6 +12,7 @@
  * `tips` is what to check first, shown before the search and again if nothing is found.
  */
 import type { Brand } from "../../../packages/core/src/index.ts";
+import { COMMUNITY_PARTS } from "./community.ts";
 
 type Told = Omit<Brand, "fit" | "needs" | "models">;
 interface Entry extends Told { driver?: string }
@@ -63,7 +64,7 @@ export const BRANDS: Entry[] = [
     ["Older D2 models: in the My Leviton app, join the Matter Early Access Program and run System Updates (once). D3 models skip this.", "Tap the switch or dimmer, then Device Settings.", "Tap Matter Pairing Code and enter the number under the square code here."]),
   B("amazon_echo", "Amazon Echo (Alexa)", "media", "steps", "alexa_media", "Sign in with the Amazon account your Echo speakers are on. Amazon's own sign-in page opens for it: you type your email and password there."),
   B("amazon_plug", "Amazon Smart Plug", "other", "matter", undefined, "Check the plug for the Matter badge. The Amazon Basics Smart Plug has it and can be added with the code in its box. The older Amazon Smart Plug has no badge and works only through Alexa.", "matter"),
-  B("wyze", "Wyze", "other", "none", undefined, "Wyze devices work only through the Wyze app and account. Limited by manufacturer."),
+  K(B("wyze", "Wyze", "other", "steps", "wyzeapi", "You will be asked for your Wyze email and password, and a Key ID and API Key. Wyze makes those for you: sign in at developer-api-console.wyze.com and choose Create an API key. Covers bulbs, plugs, switches, locks and thermostats; Wyze gives other apps no camera video."), "wyze cam bulb plug lock"),
   B("smartthings", "SmartThings", "other", "steps", "smartthings", "Samsung's own sign-in opens: use your Samsung account. From December 15, 2026 Samsung asks for a paid SmartThings plan to link other apps. Without one, devices in SmartThings that speak Matter can be shared to Vincent with a code: choose Already in SmartThings."),
   // Music and TV
   B("sonos", "Sonos", "media", "search", "sonos", "Speakers must be set up in the Sonos app and on the same network as the hub. If they are not found, check that UPnP is switched on in the Sonos app (Account, Privacy and Security). Portable speakers must be awake and on Wi-Fi, not Bluetooth."),
@@ -183,6 +184,25 @@ export const BRANDS: Entry[] = [
   K(B("security_company", "Other security company", "security", "steps", "alarmdotcom", `For an alarm put in by a security company whose app says powered by Alarm.com, or that you sign in to at alarm.com: many local companies work this way. ${ALARM_SIGNIN}`), "security company alarm local dealer monitoring csi guardian vector"),
   K(B("totalconnect", "Honeywell Total Connect (Resideo)", "security", "steps", "totalconnect", "For alarms you use in the Total Connect 2.0 app. You will be asked for your Total Connect username and password, then each panel's user code. Limited by manufacturer: it works through Resideo's service, so it needs the internet."), "honeywell resideo total connect alarm"),
   K(B("abode", "abode", "security", "steps", "abode", "You will be asked for your abode email and password, and the code from your authenticator app if you use one. Limited by manufacturer: it works through abode's service, so it needs the internet."), "abode alarm"),
+  // Makers that ask every app to register before their customers may link an account (credentials.ts). Each becomes "steps" the day Vincent's registration is approved and put on Vincent's service.
+  K(B("home_connect", "Bosch, Siemens and Thermador appliances (Home Connect)", "other", "link", "home_connect", "These need Bosch's Home Connect to approve Vincent first. It is on our list."), "bosch siemens thermador gaggenau neff home connect dishwasher oven fridge washer"),
+  K(B("husqvarna", "Husqvarna Automower", "other", "link", "husqvarna_automower", "Husqvarna needs to approve Vincent first. It is on our list."), "husqvarna automower robot mower"),
+  K(B("honeywell_home", "Honeywell Home T-series (Resideo app)", "climate", "link", "lyric", "For T5, T6, T9 and T10 thermostats set up in the Resideo (Honeywell Home) app. Resideo needs to approve Vincent first; it is on our list. Thermostats in the Total Connect Comfort app can be added today: choose Honeywell Total Connect Comfort."), "honeywell home resideo lyric t5 t6 t9 t10 thermostat"),
+  // Carried by Home Assistant's community, not Home Assistant itself (community.ts): fetched once, the first time someone asks. Not tried with a real account yet.
+  K(B("kwikset", "Kwikset Halo and Aura", "security", "steps", "kwikset", "You will be asked for your Kwikset app email and password, then the code Kwikset sends you. For Halo Wi-Fi locks and Aura."), "kwikset halo aura lock"),
+  K(B("ge", "GE Appliances (SmartHQ)", "other", "steps", "ge_home", "You will be asked for your SmartHQ app email and password. For GE, GE Profile, Café, Monogram and Haier appliances."), "ge appliances smarthq profile cafe monogram haier oven dishwasher washer dryer fridge"),
+  K(B("carrier", "Carrier and Bryant Infinity", "climate", "steps", "ha_carrier", "You will be asked for your Carrier Home (or Bryant Home) app username and password. For Infinity and Evolution systems."), "carrier bryant infinity evolution cor thermostat"),
+  K(B("hubspace", "Hubspace (Home Depot)", "lights", "steps", "hubspace", "You will be asked for your Hubspace app email and password. Leave the other settings as they are. For Hampton Bay, Commercial Electric, EcoSmart, Defiant and Husky products sold with Hubspace."), "hubspace home depot hampton bay commercial electric ecosmart defiant husky ceiling fan"),
+  K(B("bhyve", "Orbit B-hyve", "other", "steps", "bhyve", "You will be asked for your B-hyve app email and password."), "orbit bhyve b-hyve sprinkler hose timer"),
+  K(B("generac", "Generac generators (Mobile Link)", "other", "steps", "generac", "You will be asked for your Mobile Link app email and password. The generator's status shows; it cannot be started from here."), "generac mobile link generator"),
+  K(B("winix", "Winix air purifiers", "climate", "steps", "winix", "You will be asked for your Winix Smart app email and password."), "winix purifier c545 5500 costco"),
+  K(B("hatch", "Hatch Rest", "other", "steps", "ha_hatch", "You will be asked for your Hatch Sleep app email and password. For Rest, Rest+, Rest Mini and Restore."), "hatch rest restore baby sound machine night light"),
+  K(B("chargepoint", "ChargePoint Home Flex", "other", "steps", "chargepoint", "You will be asked for your ChargePoint app email and password."), "chargepoint home flex ev charger car"),
+  K(B("coway", "Coway air purifiers", "climate", "steps", "coway", "You will be asked for your Coway IoCare app username and password."), "coway airmega iocare purifier"),
+  K(B("lennox", "Lennox iComfort", "climate", "steps", "lennoxs30", "For the iComfort S30, E30, S40 and M30. You choose how the hub reaches it: through your Lennox account (the email and password from the Lennox app), or straight to the thermostat by its address."), "lennox icomfort s30 e30 s40 m30 thermostat"),
+  K(B("emporia", "Emporia Vue", "other", "steps", "emporia_vue", "You will be asked for your Emporia app email and password. Shows how much power the home and its circuits are using."), "emporia vue energy monitor smart plug"),
+  K(B("dyson", "Dyson", "climate", "steps", "dyson_local", "You choose how to sign in: with your MyDyson account (Dyson emails a code), or by the Wi-Fi details printed on the machine's label. For purifiers, fans and heaters with Wi-Fi."), "dyson purifier fan hot cool pure"),
+  K(B("rinnai", "Rinnai tankless water heaters", "climate", "steps", "rinnai", "For heaters with a Control-R Wi-Fi module. You will be asked for your Rinnai app email and password."), "rinnai control-r tankless water heater"),
   // Added December 2026 from the coverage review. Their sign-in steps were checked on the test hub; none has been tried with a real device yet.
   K(B("sleepnumber", "Sleep Number", "other", "steps", "sleepiq", "You will be asked for the email and password from your Sleep Number app. Each side's firmness, the base's position and foot warming show as the bed's settings."), "sleepiq sleep number bed smart bed 360"),
   K(B("litterrobot", "Litter-Robot and Feeder-Robot", "other", "steps", "litterrobot", "You will be asked for the email and password from your Whisker app."), "whisker litter robot cat feeder"),
@@ -201,7 +221,7 @@ export const BRANDS: Entry[] = [
     ["Open the IKEA Home smart app and tap the person icon, then Settings.", "Tap Integrations, then Matter bridge.", "Turn it on. A code appears: enter it here."]), "ikea dirigera tradfri fyrtur kadrilj"),
   K(B("sensi", "Emerson Sensi", "climate", "steps", "homekit_controller", "Sensi thermostats are added with their HomeKit code. On the thermostat press Menu, then Connect, then HomeKit to show the code. If it is already in Apple Home, remove it there first."), "emerson sensi copeland thermostat"),
   K(B("mysa", "Mysa", "climate", "steps", "homekit_controller", "Mysa thermostats are added with their HomeKit code, printed on the card in the box and shown in the Mysa app under the thermostat's settings. If it is already in Apple Home, remove it there first."), "mysa baseboard thermostat"),
-  K(B("vivint", "Vivint", "security", "none", undefined, "Vivint alarms work only in the Vivint app. Limited by manufacturer."), "vivint alarm"),
+  K(B("vivint", "Vivint", "security", "steps", "vivint", "You will be asked for your Vivint app email and password, then the code Vivint texts you."), "vivint alarm"),
   B("simplisafe", "SimpliSafe", "security", "link", "simplisafe", "SimpliSafe cannot be added from Vincent today. Keep using the SimpliSafe app for now."),
   // By code
   M(B("from_apple", "Already in Apple Home", "other", "matter", undefined, "A device you already use in Apple Home can be shared with Vincent, and keeps working in Apple Home too.", "matter"),
@@ -241,7 +261,7 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
   leviton: ["Requires a code from the My Leviton app", "some", "Decora Smart Wi-Fi 2nd generation (models starting D2) and the newer models starting D3. Not every D2 model has Matter yet. First-generation Wi-Fi and HomeKit models are not compatible.", "Leviton's Matter update removes the device from Apple Home; it has to be added there again with the Matter code."],
   amazon_echo: ["Requires your Amazon username and password"],
   amazon_plug: ["Requires the Matter code from the plug's box", "some", "The Amazon Basics Smart Plug with the Matter badge can be added with the code in its box. The original Amazon Smart Plug has no badge, works only through Alexa and cannot be added."],
-  wyze: ["Works only in the Wyze app", "no", "Wyze devices work only in the Wyze app. Wyze gives no way in for other apps."],
+  wyze: ["Requires your Wyze sign-in and an API key Wyze makes for you", "some", "Wyze bulbs, plugs, switches, locks and thermostats. Wyze gives other apps no camera video.", "Through a community add-on, with a key made on Wyze's own website."],
   smartthings: ["Requires your Samsung account", "some", "From December 15, 2026 Samsung asks for a paid SmartThings plan to link other apps. Without one, devices in SmartThings that speak Matter can be shared with a code: choose Already in SmartThings.", "Samsung's own sign-in opens from Vincent."],
   sonos: ["Nothing to type: the hub searches"],
   apple_tv: ["Usually found by itself. Requires a code shown on the TV"],
@@ -307,7 +327,7 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
   security_company: ["Requires your Alarm.com username and password, and a code sent to you", "some", "Alarms run through Alarm.com: your company's app says powered by Alarm.com, or you can sign in at alarm.com with your details. Other systems cannot be added this way.", "Not sure? Ask your security company whether they use Alarm.com, or try signing in at alarm.com."],
   totalconnect: ["Requires your Total Connect username and password, and the alarm's user code"],
   abode: ["Requires your abode email and password"],
-  vivint: ["Works only in the Vivint app", "no", "Vivint gives other apps no way in. Keep using the Vivint app."],
+  vivint: ["Requires your Vivint sign-in, and a code Vivint texts you"],
   from_apple: ["Requires a code from the Apple Home app"],
   from_google: ["Requires a code from the Google Home app"],
   from_alexa: ["Requires a code from the Alexa app"],
@@ -315,6 +335,12 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
   matter: ["Requires the device's Matter code"],
   homekit: ["Requires the eight-digit HomeKit code on the device"],
   xbox: ["Requires your Microsoft account"],
+  home_connect: ["Waiting for Home Connect to approve Vincent", "no"], husqvarna: ["Waiting for Husqvarna to approve Vincent", "no"], honeywell_home: ["Waiting for Resideo to approve Vincent", "no", "T5, T6, T9 and T10 thermostats in the Resideo app need Resideo to approve Vincent first. Thermostats in the Total Connect Comfort app can be added today."],
+  kwikset: ["Requires your Kwikset app sign-in, and a code Kwikset sends you"], ge: ["Requires your SmartHQ app email and password"], carrier: ["Requires your Carrier Home app sign-in"],
+  hubspace: ["Requires your Hubspace app email and password"], bhyve: ["Requires your B-hyve app email and password"], generac: ["Requires your Mobile Link app email and password"],
+  winix: ["Requires your Winix Smart app email and password"], hatch: ["Requires your Hatch Sleep app email and password"], chargepoint: ["Requires your ChargePoint app email and password"],
+  coway: ["Requires your IoCare app sign-in"], lennox: ["Requires your Lennox app sign-in, or the thermostat's address"], emporia: ["Requires your Emporia app email and password"],
+  dyson: ["Requires your MyDyson sign-in, or the details on the machine's label"], rinnai: ["Requires your Rinnai app email and password"],
   sleepnumber: ["Requires your Sleep Number app email and password"], litterrobot: ["Requires your Whisker app email and password"], twinkly: ["Nothing to type, or the lights' address"],
   modern_forms: ["Requires the fan's address"], foscam: ["Requires the camera's address, username and password"], wallbox: ["Requires the charger's serial number and your Wallbox sign-in"],
   nice_go: ["Requires your Nice G.O. app email and password"], lutron_ra2: ["Requires the repeater's address and integration login"], miele: ["Requires your Miele sign-in"],
@@ -324,7 +350,7 @@ const EXPECT: Record<string, [string, Brand["fit"]?, string?, string?]> = {
 };
 /** How much adding it asks of the household. A brand not listed is easy (found by itself, a button, a code on the screen or a sign-in). */
 const STEPS = "roomba rainbird powerwall tesla_wall_connector enphase elk govee kasa yeelight aqara switchbot leviton meross amazon_plug eufy nest_thermostat ecobee philips_tv panasonic_tv lg_old epson jvc anthem arcam russound lg_soundbar madvr reolink ps4 ps5 tuya homekit matter from_apple from_google from_alexa from_smartthings";
-const ADVANCED = "lutron_ra2 foscam modern_forms ratgdo rachio solaredge lg_thinq airthings mylink bond velux venstar tailwind fire_tv unifi sensibo onvif eufy_camera camera_stream pjlink";
+const ADVANCED = "wyze lennox dyson lutron_ra2 foscam modern_forms ratgdo rachio solaredge lg_thinq airthings mylink bond velux venstar tailwind fire_tv unifi sensibo onvif eufy_camera camera_stream pjlink";
 const SETUP = new Map<string, Brand["setup"]>([...STEPS.split(" ").map((id) => [id, "steps"] as const), ...ADVANCED.split(" ").map((id) => [id, "advanced"] as const)]);
 /** Product and company names people search by, beside the brand's own name. */
 const AKA: Record<string, string> = {
@@ -345,7 +371,7 @@ const REQUIRES: Record<string, string> = {
   hue: "A Hue Bridge", lutron: "A Lutron Smart Hub", aqara: "An Aqara hub", switchbot: "A SwitchBot hub, for most of its products", ratgdo: "A ratgdo or Konnected blaQ board, wired to the opener",
 };
 /** The parts the hub fetches from the community rather than Home Assistant's own (custom.ts): judged by how widely used and kept up they are. */
-export const COMMUNITY: Record<string, { repo: string }> = { alexa_media: { repo: "alandtse/alexa_media_player" }, alarmdotcom: { repo: "pyalarmdotcom/alarmdotcom" } };
+export const COMMUNITY: Record<string, { repo: string }> = { alexa_media: { repo: "alandtse/alexa_media_player" }, alarmdotcom: { repo: "pyalarmdotcom/alarmdotcom" }, ...Object.fromEntries(COMMUNITY_PARTS.map((p) => [p.domain, { repo: p.repo }])) };
 
 const BY_HOW: Record<Brand["how"], [string, Brand["fit"]]> = {
   search: ["Nothing to type: the hub searches", "yes"], steps: ["Requires a few details from the maker's app", "yes"], matter: ["Requires a Matter code", "yes"],
