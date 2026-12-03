@@ -28,6 +28,8 @@ export interface SceneDraft {
   missing: string[];
   /** One short question, when something essential could not be told. */
   ask: string;
+  /** What kind of thing was really asked for: only to be told when something happens ("alert"), or something that should run by itself ("auto"). Empty = a scene to tap. */
+  wants: "" | "alert" | "auto";
 }
 export interface DraftDeps {
   devices: () => Promise<Device[]>;
@@ -45,7 +47,7 @@ const handleOf = (n: number) => `t${n + 1}`;
 const label = (d: Device, c: Control) => (c.name === d.name || d.controls.length === 1 ? d.name : `${d.name} ${c.name}`);
 
 interface ModelStep { handle: string; do: string; level?: number; music?: string; from?: string; input?: string; volume?: number }
-interface ModelOut { announce?: string; heard?: string; name?: string; icon?: string; whole?: boolean; steps?: ModelStep[]; says?: string[]; missing?: string[]; ask?: string }
+interface ModelOut { wants?: string; announce?: string; heard?: string; name?: string; icon?: string; whole?: boolean; steps?: ModelStep[]; says?: string[]; missing?: string[]; ask?: string }
 
 const SCHEMA = {
   type: "OBJECT",
@@ -67,6 +69,7 @@ const SCHEMA = {
     announce: { type: "STRING", description: "Only if the person asked for something to be said or announced when the scene runs: the words to say, as a short sentence (\"Dinner is ready. Come to the kitchen.\"). Otherwise empty." },
     missing: { type: "ARRAY", items: { type: "STRING" }, description: "Things the person asked for that this home has nothing for, each in a few plain words." },
     ask: { type: "STRING", description: "One short question, only when something essential cannot be told (which of two TVs). Otherwise empty." },
+    wants: { type: "STRING", enum: ["scene", "alert", "auto"], description: "alert = the person only wants to be TOLD when something happens (let me know, notify me, alert me, tell me if the garage is left open) and nothing in the home is to change. auto = they want it to happen BY ITSELF (at a time, at sunset, every morning, when the door opens). scene = neither: something to run with a tap." },
   },
   required: ["heard", "name", "icon", "steps"],
 };
@@ -85,6 +88,7 @@ You are given THE HOUSE (every thing a scene can set, with a handle, its room, a
 - A door: "lock" only. Never unlock a door or open a garage: if asked, leave it out and say so in "missing".
 - A light: "on", "off", or "dim" with a level.
 - If they ask for something THE HOUSE has nothing for, leave it out and name it in "missing".
+- If the person only wants to be told when something happens ("let me know when the garage is left open", "alert me if the front door unlocks"), that is an alert, not a scene: set "wants" to "alert", put nothing in "steps", and do not list anything as missing. If they want something to happen by itself (a time of day, sunset, when a door opens), set "wants" to "auto" and still fill in what it should do; the timing is set afterwards, so do not call it missing.
 - Ask a question only if you truly cannot choose (two TVs in the room and no hint which). Otherwise make the sensible choice.
 - When a DRAFT SO FAR is given, the person is changing it: start from that draft, apply what they said now, and return the whole scene again. Keep its name unless they ask to rename it.`;
 
@@ -176,5 +180,6 @@ export async function draftScene(ask: DraftAsk, deps: DraftDeps): Promise<SceneD
     announce: String(out.announce ?? ask.before?.announce ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
     missing: [...new Set(missing)],
     ask: String(out.ask ?? "").slice(0, 200),
+    wants: out.wants === "alert" || out.wants === "auto" ? out.wants : "",
   };
 }
