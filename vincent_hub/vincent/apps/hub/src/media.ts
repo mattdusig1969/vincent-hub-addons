@@ -462,6 +462,13 @@ export class Media {
         // Opening an app on a TV or box that is off: it is switched on first and given a moment, then the app is opened.
         await this.devices.powerOn(controlId).catch(() => { throw new Error("The TV did not switch on. Turn it on, then choose the app again."); });
         await this.ha.service("media_player", "select_source", p.entityId, { source: id });
+        // A room that only plays its own sources (Control4) can refuse one without saying so: the spinner would end and
+        // nothing would play. It is given a few seconds to show the source it was asked for; if it never does, that is said.
+        if (!this.takesMedia(p.entityId)) {
+          let took = false;
+          for (let i = 0; i < 16 && !took; i++) { await new Promise((r) => setTimeout(r, 500)); took = this.ha.states.get(p.entityId)?.attributes?.source === id; }
+          if (!took) throw new Error(`${id} did not start in this room. It usually needs something chosen in it first: pick a station or song in its maker's own app once, then start it from here.`);
+        }
         break;
       case "spotify":
         if (!/^spotify:(track|album|playlist|episode|show):[A-Za-z0-9]+$/.test(id)) throw new Error("A Sonos cannot play that from Spotify as a whole. Open it and choose something inside.");
