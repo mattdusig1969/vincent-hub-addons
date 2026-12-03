@@ -793,6 +793,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
       forgetRecipe: (id) => { const t = recipes.remove(id); if (t) { say(`Removed the recipe "${t}" by asking the host`, "lists"); changed(); } return t; },
       input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
       say,
+      // Asked of the host ("tell the dogs we miss them"): the words in the host's voice on the home's screens, never back on the asker's own.
+      announce: async (text, roomId) => {
+        if (me.deny.includes("announce")) throw new Error("This device is not allowed to make announcements. The home's owner can change that in Settings.");
+        const who = CHARACTERS.find((c) => c.id === String(b.character ?? mine.character ?? store.character)) ?? CHARACTERS[0], v = mine.voices?.[who.id] ?? store.voices[who.id];
+        const { wav, seconds } = await speak(text, v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id));
+        const n = intercom.say(me.person || me.name, roomId ? [`room:${roomId}`] : [], wav, "audio/wav", seconds + 1, me.id);
+        if (n) say(`Announced${roomId ? ` in the ${store.rooms().find((r) => r.id === roomId)?.name ?? "room"}` : ""} by asking the host`, "settings");
+        return n;
+      },
     };
     const asker = { ...me, room: store.rooms().find((r) => r.id === String(b.room ?? ""))?.name };
     const talk = new Talk(deps), who = String(b.character ?? mine.character ?? store.character);
