@@ -48,6 +48,8 @@ interface Saved {
   joinDeny?: string[];
   /** Vincent's own rooms. Home Assistant allows one room per device; Vincent allows several. */
   rooms?: { id: string; name: string; photoAt?: number; kind?: RoomKind }[];
+  /** The room that is Whole Home (see Room.whole). Made, or taken over from a room of that name, once the home is set up. */
+  wholeRoom?: string;
   /** One-tap scenes, in the order they were made. */
   scenes?: Scene[];
   /** Suggested scenes the household said no to ("room:idea"). */
@@ -252,7 +254,23 @@ export const store = {
   erase(): void { saved = { devices: {}, addedEntries: [], reviewed: false, ...(saved.ha ? { ha: saved.ha } : {}) }; save(); },
   // Rooms
   rooms(): Room[] {
-    return (saved.rooms ?? []).map((r) => ({ id: r.id, name: r.name, ...(r.kind ? { kind: r.kind } : {}), ...(r.photoAt ? { photo: `/api/rooms/${r.id}/photo?v=${r.photoAt}` } : {}) }));
+    this.wholeHome();
+    return (saved.rooms ?? []).map((r) => ({ id: r.id, name: r.name, ...(r.kind ? { kind: r.kind } : {}), ...(r.photoAt ? { photo: `/api/rooms/${r.id}/photo?v=${r.photoAt}` } : {}), ...(r.id === saved.wholeRoom ? { whole: true } : {}) }));
+  },
+  /**
+   * Every set-up home has a Whole Home, first among the rooms. A room the household already called "Whole Home" (or
+   * "Whole House") becomes it, devices and all; otherwise one is made. Returns its id ("" before setup).
+   */
+  wholeHome(): string {
+    const list = (saved.rooms ??= []);
+    if (saved.wholeRoom && list.some((r) => r.id === saved.wholeRoom)) return saved.wholeRoom;
+    if (!saved.pin) return "";
+    let r = list.find((x) => /^\s*(the\s+)?whole\s+(home|house)\s*$/i.test(x.name));
+    if (!r) { r = { id: randomBytes(6).toString("hex"), name: "Whole Home" }; list.push(r); }
+    saved.rooms = [r, ...list.filter((x) => x !== r)];
+    saved.wholeRoom = r.id;
+    save();
+    return r.id;
   },
   /** Finds the room by name (any capitalisation) or makes it. */
   room(name: string): string {
@@ -277,6 +295,7 @@ export const store = {
     save();
   },
   deleteRoom(id: string): void {
+    if (id === saved.wholeRoom) return; // Whole Home can be renamed, never deleted
     saved.rooms = (saved.rooms ?? []).filter((r) => r.id !== id);
     saved.scenes = (saved.scenes ?? []).filter((s) => s.room !== id);
     for (const map of [saved.deviceRooms ?? {}, saved.entryRooms ?? {}])

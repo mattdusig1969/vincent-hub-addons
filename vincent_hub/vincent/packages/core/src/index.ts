@@ -328,6 +328,20 @@ export interface Room {
   kind?: import("./scenes.ts").RoomKind;
   /** Address of the room's photo on the hub (changes when the photo does), if one was taken. */
   photo?: string;
+  /**
+   * Whole Home: every home has one. It holds what belongs to the house rather than to a room: the alarm, the doorbell,
+   * the front door's lock and light, a hallway light or shade, the garage door. It can be renamed but not deleted.
+   */
+  whole?: boolean;
+}
+
+/** Words in a device's name, or in the area it came with, that place it in the house rather than in a room. */
+const HOUSE_WORDS = /\b(front (door|porch|yard|entry|light|lights)|entry|entrance|entryway|foyer|hall|halls|hallway|hallways|corridor|stair|stairs|stairway|staircase|landing|porch|driveway|walkway|pathway|outdoor|outdoors|exterior|perimeter|whole (home|house)|doorbell|garage door)\b/i;
+
+/** A device that belongs to the house rather than to a room: the alarm, a doorbell, a lock, a garage door, a hallway light. */
+export function belongsToHouse(d: { name?: string; makerName: string; suggestedRoom?: string; controls: { kind: string }[] }): boolean {
+  if (d.controls.some((c) => c.kind === "alarm" || c.kind === "lock")) return true;
+  return HOUSE_WORDS.test(`${d.name ?? ""} ${d.makerName} ${d.suggestedRoom ?? ""}`);
 }
 
 /** The pre-made looks. The hub remembers the home's choice so every phone and tablet matches. */

@@ -1366,7 +1366,10 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const room = /^\/api\/rooms\/([a-f0-9]+)\/(rename|delete|photo)$/.exec(path);
   if (room) {
     const was = roomWord(room[1]);
-    if (room[2] === "delete") { store.deleteRoom(room[1]); say(`Deleted the room ${was}`); }
+    if (room[2] === "delete") {
+      if (store.rooms().find((r) => r.id === room[1])?.whole) return json(res, 200, { ok: false, message: `${was} holds what belongs to the house, so it stays. You can rename it.` });
+      store.deleteRoom(room[1]); say(`Deleted the room ${was}`);
+    }
     else if (room[2] === "rename") { store.renameRoom(room[1], String((await body(req)).name ?? "")); if (roomWord(room[1]) !== was) say(`Renamed the room ${was} to ${roomWord(room[1])}`); }
     else {
       const jpeg = await raw(req, 4_000_000);
