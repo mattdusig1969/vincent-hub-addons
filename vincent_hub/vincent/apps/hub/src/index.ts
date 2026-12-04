@@ -209,11 +209,18 @@ function matterWhy(m: string): string {
   return "That code was not accepted. Codes last only a few minutes: make a new one in the maker's app and try again.";
 }
 let storeLooked = 0;
+/**
+ * Asks Home Assistant to look for newer add-ons. It can take a minute; nobody waits more than `capMs` for it (a phone away
+ * from home gives up after a few seconds), and it carries on by itself after that.
+ */
+function reloadStore(capMs = 8000): Promise<unknown> {
+  return Promise.race([supervisor("POST", "/store/reload", 60_000).catch(() => {}), new Promise((r) => setTimeout(r, capMs))]);
+}
 async function software(fresh = false): Promise<Software> {
   try {
     // The hub is asked to look for a newer Vincent now and then, so an update is offered the day it is out
     // (every couple of minutes on a hub set to take each one the minute it is out).
-    if (Date.now() - storeLooked > (fresh ? 1 : store.updates === "eager" ? 2 : 30) * 60_000) { storeLooked = Date.now(); await supervisor("POST", "/store/reload", 60_000).catch(() => {}); }
+    if (Date.now() - storeLooked > (fresh ? 1 : store.updates === "eager" ? 2 : 30) * 60_000) { storeLooked = Date.now(); await reloadStore(); }
     const info = await supervisor("GET", "/addons/self/info");
     return { version: info.version ?? "", latest: info.version_latest ?? info.version ?? "", canUpdate: !!info.update_available, updates: store.updates };
   } catch { return { version: "", latest: "", canUpdate: false, updates: store.updates }; }
@@ -1166,8 +1173,9 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return json(res, 200, { ok: true });
   }
   if (path === "/api/software/update") {
-    await supervisor("POST", "/store/reload", 60_000).catch(() => {});
-    const info = await supervisor("GET", "/addons/self/info");
+    // Already known to be waiting: no need to look again (looking can take a minute, and a phone away gives up long before).
+    let info = await supervisor("GET", "/addons/self/info");
+    if (!info.update_available) { await reloadStore(); info = await supervisor("GET", "/addons/self/info"); }
     if (!info.update_available) return json(res, 200, { ok: false, message: "Your hub already has the newest Vincent." });
     // The hub does not let its own software replace itself, so Home Assistant is asked to do it.
     const entity = [...ha.states.values()].find((x) => x.entity_id.startsWith("update.") && x.attributes?.title === info.name)?.entity_id;
