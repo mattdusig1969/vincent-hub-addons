@@ -562,7 +562,10 @@ Otto is pronounced like the word "auto" (AW-toh), never "Otta".`;
       return (out as any).ok ? { ...out, howToPresent: RECIPE_GUIDE } : out;
     }
     const barred = (kind: string) => { const rule = ruleFor(kind); return !!rule && asker.deny.includes(rule); };
-    return this.act(name, args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
+    const out = await this.act(name, args ?? {}, handles, house, barred).catch((e: Error) => ({ ok: false, error: e.message }));
+    // Spoken: the offer has usually been said already, so nothing is added once the button is up.
+    if (name === "offer_to_open" && (out as any).offer) return { ...out, note: "The button is on their screen. Say nothing more now: do not mention the button and do not repeat the offer. If they say yes, call show_in_app with the same place." } as any;
+    return out;
   }
 
   private async act(name: string, args: any, handles: Map<string, { d: Device; c: Control }>, house: TalkHouse, barred: (kind: string) => boolean): Promise<{ ok: boolean; did?: string; error?: string; recipes?: RecipeCard[]; kept?: string; open?: { place: string; id?: string } }> {
