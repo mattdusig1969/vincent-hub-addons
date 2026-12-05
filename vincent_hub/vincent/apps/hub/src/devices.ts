@@ -293,7 +293,8 @@ export class Devices {
         const general = controls.filter((c) => GENERAL.has(c.kind)).sort((a, b) => order(a) - order(b));
         const rest = controls.filter((c) => !GENERAL.has(c.kind));
         // A light or a switch beside them does not count: a bed with a lamp under it is still a bed.
-        const proper = rest.some((c) => !["sensor", "switch", "light"].includes(c.kind));
+        // But a light from a maker of lights (a WLED strip with its presets and playlists) is a light: its settings wait on its page.
+        const proper = rest.some((c) => !["sensor", "switch", "light"].includes(c.kind)) || (BY_INTEGRATION[integration] === "lights" && rest.some((c) => c.kind === "light"));
         general.forEach((c, i) => { const ref = snap.controls.get(c.id); if (ref) ref.more = proper || i >= CARD_SETTINGS; });
         // Proper controls first, then settings, so a card never opens with a slider nobody asked for. A device that is
         // mostly settings leads with them (its lamp or switch follows), and is filed under "everything else", not lights.
