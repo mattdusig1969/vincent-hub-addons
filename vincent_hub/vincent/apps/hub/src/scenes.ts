@@ -12,7 +12,7 @@ import type { Devices } from "./devices.ts";
 import type { Media } from "./media.ts";
 
 /** What a scene may ask of a control. No "unlock": a scene never opens a door. No thermostats yet. */
-const ALLOWED = new Set(["on", "off", "brightness", "open", "close", "lock", "play", "pause"]);
+const ALLOWED = new Set(["on", "off", "brightness", "open", "close", "lock", "play", "pause", "start", "dock", "set", "choose", "press"]);
 const KINDS = new Set(["favourite", "playlist", "radio", "input", "sxm", "spotify", "amazon"]);
 const UNDO_FOR = 5 * 60_000;
 
@@ -62,6 +62,16 @@ export function cleanSteps(raw: unknown): ControlRequest[] {
       if (!item || !KINDS.has(String(item.kind)) || !String(item.id ?? "")) { seen.delete(id); continue; }
       const volume = Number(s.value);
       out.push({ id, action, item: { kind: String(item.kind), id: String(item.id).slice(0, 400), title: String(item.title ?? "").slice(0, 80) }, ...(s.value !== undefined && volume >= 0 && volume <= 100 ? { value: Math.round(volume) } : {}) });
+    } else if (action === "set") {
+      // A general setting given a number (a timer's minutes): kept only with its number.
+      const value = Number(s.value);
+      if (s.value === undefined || s.value === null || !Number.isFinite(value)) { seen.delete(id); continue; }
+      out.push({ id, action, value });
+    } else if (action === "choose") {
+      // A general setting given one of its choices (a foot warmer to "high"): kept only with the choice.
+      const option = String(s.option ?? "").slice(0, 120);
+      if (!option) { seen.delete(id); continue; }
+      out.push({ id, action, option });
     } else out.push({ id, action: action as ControlRequest["action"] });
     if (out.length >= 200) break;
   }
@@ -83,6 +93,8 @@ function stillAsSet(step: ControlRequest, c: Device["controls"][number]): boolea
   if (step.action === "brightness") return now.action === "brightness" ? Math.abs((now.value ?? 0) - (step.value ?? 0)) <= 4 : now.action === "on";
   if (step.action === "on") return now.action === "on" || now.action === "brightness" || (now.action === "play" && c.kind === "media");
   if (step.action === "play") return c.kind === "media" && now.action !== "pause" && now.action !== "off";
+  if (step.action === "set") return now.action === "set" && now.value === step.value;
+  if (step.action === "choose") return now.action === "choose" && now.option === step.option;
   return now.action === step.action;
 }
 
