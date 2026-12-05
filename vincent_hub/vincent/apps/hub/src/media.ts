@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HA } from "./ha.ts";
 import type { Devices } from "./devices.ts";
-import { browseRaw, playServiceStream, serviceTemplate, speakerContext, unescapeXml } from "./sonos.ts";
+import { browseRaw, playRadioStream, playServiceStream, serviceTemplate, speakerContext, unescapeXml } from "./sonos.ts";
 import { SmapiService, type SmapiItem } from "./smapi.ts";
 import { lineupGroups, SxmLineup } from "./sxm.ts";
 import { dir } from "./store.ts";
@@ -103,6 +103,14 @@ async function radioGet(path: string): Promise<Station[]> {
     } catch { /* try the next mirror */ }
   }
   throw new Error("The radio directory did not answer.");
+}
+
+/** The address a station streams from, asked of the directory (which also counts the listen, as its rules ask). */
+async function stationUrl(id: string): Promise<string> {
+  const found = (await radioGet(`/json/stations/byuuid/${id}`)) as unknown as { url_resolved?: string; url?: string }[];
+  const url = String(found[0]?.url_resolved || found[0]?.url || "");
+  // A playlist file (.m3u, .pls) is not a stream: those are left to Home Assistant, which opens them.
+  return /^https?:\/\//i.test(url) && !/\.(m3u8?|pls|asx)(\?|$)/i.test(url) ? url : "";
 }
 
 export async function radio(q: string, tag: string): Promise<MediaItem[]> {
@@ -454,10 +462,19 @@ export class Media {
     switch (item.kind) {
       case "favourite": await play("favorite_item_id", id); break;
       case "playlist": await play("playlist", id); break;
-      case "radio":
+      case "radio": {
         if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("That station is not in the directory.");
+        // A Sonos is given the station by the hub itself, with its name, so the Sonos app shows what is playing
+        // (Home Assistant sends the stream with no name). Any trouble, and it is played the usual way.
+        if (p.integration === "sonos" && item.title) {
+          const leader = (this.ha.states.get(p.entityId)?.attributes?.group_members as string[] | undefined)?.[0];
+          const host = (leader && (await this.devices.hostOf(leader).catch(() => undefined))) || p.host;
+          const url = host ? await stationUrl(id).catch(() => "") : "";
+          if (host && url) { try { await playRadioStream(host, url, item.title); break; } catch (e) { console.log(`[media] radio by name failed on ${p.entityId}: ${(e as Error).message}`); } }
+        }
         await play(streamType.get(id) ?? "audio/mpeg", `media-source://radio_browser/${id}`);
         break;
+      }
       case "input":
         // Opening an app on a TV or box that is off: it is switched on first and given a moment, then the app is opened.
         await this.devices.powerOn(controlId).catch(() => { throw new Error("The TV did not switch on. Turn it on, then choose the app again."); });

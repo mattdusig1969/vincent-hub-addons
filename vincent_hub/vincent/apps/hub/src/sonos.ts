@@ -47,6 +47,20 @@ export async function serviceTemplate(host: string, sid: number, prefer?: RegExp
   return first;
 }
 
+/**
+ * Play an internet radio stream by its address, with the station's name sent along: the Sonos app then shows the name
+ * instead of "No content". The address goes in the form a Sonos keeps for radio (it reconnects when the stream drops).
+ */
+export async function playRadioStream(host: string, url: string, title: string): Promise<void> {
+  const colon = url.indexOf(":");
+  if (colon < 1) throw new Error("not a stream address");
+  const uri = `x-rincon-mp3radio${url.slice(colon)}`;
+  const didl = `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="R:0/0/0" parentID="R:0/0" restricted="true"><dc:title>${escXml(title)}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc></item></DIDL-Lite>`;
+  const av = (action: string, args: string, ms: number) => upnp(host, "/MediaRenderer/AVTransport/Control", "AVTransport", action, `<InstanceID>0</InstanceID>${args}`, ms);
+  await av("SetAVTransportURI", `<CurrentURI>${escXml(uri)}</CurrentURI><CurrentURIMetaData>${escXml(didl)}</CurrentURIMetaData>`, 15_000);
+  await av("Play", "<Speed>1</Speed>", 15_000);
+}
+
 /** Play a live stream of a music service (a SiriusXM channel) the way a saved favourite of it plays. */
 export async function playServiceStream(host: string, t: ServiceTemplate, itemId: string, title: string): Promise<void> {
   const enc = encodeURIComponent(itemId);
