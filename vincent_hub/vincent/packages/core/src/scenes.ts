@@ -320,6 +320,10 @@ const SOURCES: { id: string; test: RegExp; name: string; icon: string }[] = [
   { id: "console", test: /game|console/i, name: "Play games", icon: "game" },
   { id: "disc", test: /blu.?ray|\bdvd\b/i, name: "Watch a disc", icon: "tv" },
 ];
+/** Whether a TV's input is the socket this box is plugged into: LG's "Apple OTT" for an Apple TV. `box` is the box's model, maker and name. */
+export const inputIsBox = (input: string, box: string): boolean => isPlugged(input) && SOURCES.some((s) => s.test.test(box) && s.test.test(input));
+/** What a household calls one of a TV's inputs: LG names the Apple TV on HDMI "Apple OTT". */
+export const inputName = (input: string): string => (/^apple ?ott$/i.test(input.trim()) ? "Apple TV" : input);
 /** A box that plugs into a TV (it shows apps, not HDMI inputs), by what its maker calls it. */
 const isBox = (p: Part) => /apple ?tv|roku|fire ?tv|chromecast|shield|playstation|xbox/i.test(`${p.d.model} ${p.d.makerName}`);
 

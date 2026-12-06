@@ -490,7 +490,7 @@ export class Devices {
       const off = st === "off";
       // On, and Home Assistant is talking to it: the moment to note its hardware address (for waking it, and for finding it if its address changes).
       if (!off && st !== "unavailable" && st !== "unknown" && st !== undefined) { learnTv(ref.entry).catch(() => {}); continue; }
-      if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < (off ? 2 : 3) * 60_000) continue;
+      if (Date.now() - (this.reconnected.get(ref.entry) ?? 0) < 55_000) continue;
       const tv = await tvAnswers(ref.entry).catch(() => undefined);
       if (!tv) continue;
       // Shown as off while it answers where it is expected: Home Assistant normally notices by itself; if it has not in ten minutes, connect afresh.
@@ -503,7 +503,7 @@ export class Devices {
         // Nothing at the address Home Assistant has for it. The router may have given the TV a new one: it is looked for by
         // its hardware address, and if it answers somewhere else, its setup is pointed there (Home Assistant checks it is the same TV).
         const found = await tvElsewhere([ref.mac, store.tvMac(ref.entry)], tv.host, walk).catch(() => []);
-        if (!found.length) { if (!off || walk) console.log(`[tv] ${ref.entityId}: nothing answers at ${tv.host}, and no LG television answers anywhere else: it is off`); continue; }
+        if (!found.length) { if (walk) console.log(`[tv] ${ref.entityId}: nothing answers at ${tv.host}, and no LG television answers anywhere else: it is off`); continue; }
         for (const c of found.slice(0, 3)) {
           try {
             const flow = await this.ha.rest("POST", "/config/config_entries/flow", { handler: "webostv", entry_id: ref.entry, show_advanced_options: false }) as { flow_id?: string; type?: string };
@@ -512,7 +512,7 @@ export class Devices {
             console.log(`[tv] ${ref.entityId} was at ${tv.host}; an LG television answers at ${c.ip}: ${moved ? "its setup now points there" : `not moved (${done?.reason ?? Object.values(done?.errors ?? {}).join(", ") ?? done?.type ?? "no answer"})`}`);
             // A move that was refused leaves its question open in Home Assistant: it is closed.
             if (!moved && flow?.flow_id && done?.type === "form") await this.ha.rest("DELETE", `/config/config_entries/flow/${flow.flow_id}`).catch(() => {});
-            if (moved) { store.setTvMac(ref.entry, c.mac); break; }
+            if (moved) { if (c.mac) store.setTvMac(ref.entry, c.mac); break; }
           } catch (e) { console.log(`[tv] ${ref.entityId}: moving its setup to ${c.ip} failed: ${(e as Error).message}`); }
         }
         continue;

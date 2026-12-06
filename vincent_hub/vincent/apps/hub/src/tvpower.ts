@@ -102,10 +102,28 @@ export async function learnTv(entry: string): Promise<void> {
 export async function tvElsewhere(macs: (string | undefined)[], not: string, walk: boolean): Promise<{ ip: string; mac: string }[]> {
   const want = new Set(macs.filter((m): m is string => !!m && MAC.test(m)).map((m) => m.toLowerCase().replace(/-/g, ":")));
   if (walk) await findTv(["00:00:00:00:00:01"], true); // knock on every address once, which fills the network's table
-  const near = [...(await neighbours())].filter(([ip, mac]) => ip !== not && (want.has(mac) || isLg(mac))).map(([ip, mac]) => ({ ip, mac }));
+  // An LG television that is on says so itself when the network is asked, within a couple of seconds and wherever it is.
+  // Asked every time (it is one small question, not a knock on every door), so a TV that came back at a new address is found within a minute.
+  const said = new Set(await lgAnnounced(2000).catch(() => [] as string[]));
+  const table = await neighbours();
+  const near = [...new Set([...said, ...table.keys()])].filter((ip) => { const mac = table.get(ip) ?? ""; return ip !== not && (said.has(ip) || want.has(mac) || isLg(mac)); }).map((ip) => ({ ip, mac: table.get(ip) ?? "" }));
   const up: { ip: string; mac: string }[] = [];
   for (const c of near) if (await answers(c.ip)) up.push(c);
   return up.sort((a, b) => Number(want.has(b.mac)) - Number(want.has(a.mac)));
+}
+
+/** Asks the home network which LG televisions are on (the way a TV announces itself); the addresses that answer. */
+function lgAnnounced(ms: number): Promise<string[]> {
+  return new Promise((ok) => {
+    const from = new Set<string>();
+    const sock = createSocket({ type: "udp4", reuseAddr: true });
+    const done = () => { try { sock.close(); } catch { /* closed */ } ok([...from]); };
+    sock.on("error", done);
+    sock.on("message", (_m, r) => from.add(r.address));
+    const q = Buffer.from(`M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: urn:lge-com:service:webos-second-screen:1\r\n\r\n`);
+    sock.bind(() => { for (const at of [0, 500, 1000]) setTimeout(() => { try { sock.send(q, 1900, "239.255.255.250"); } catch { /* closed */ } }, at); });
+    setTimeout(done, ms);
+  });
 }
 
 /** Sends the wake-up to every hardware address given. True when anything was sent. */
