@@ -87,6 +87,7 @@ import { Network } from "./network.ts";
 import { AddressKeeper } from "./addresses.ts";
 import { machineAnswers, neighbours, ownAddresses, walkNetwork } from "./tvpower.ts";
 import { erase, erasePreview, report } from "./upkeep.ts";
+import { hubLog } from "./log.ts";
 import { MatterKeeper } from "./matter.ts";
 import { changes } from "./changes.ts";
 import { Scenes, cleanAlso, cleanAnnounce, cleanLasts, cleanNotify, cleanSteps, cleanWhen, isRoomKind, sceneIcon } from "./scenes.ts";
@@ -539,6 +540,23 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   // Everything below is for paired devices only. (An event stream cannot send a header, so the key may ride in the address.)
   const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || new URL(req.url ?? "/", "http://hub").searchParams.get("k") || "";
   { const g = store.guestOf(key); if (g) return guestApi(req, res, path, g, guestDeps); }
+  // The read-only support key (Settings, Help): it reads what a report reads, and nothing else. It cannot change, control or join anything.
+  if (store.isSupport(key)) {
+    if (m !== "GET" || !path.startsWith("/api/support/")) return json(res, 403, { error: "This key can only read the hub's report." });
+    const q = new URL(req.url ?? "/", "http://hub").searchParams;
+    if (path === "/api/support/report") return json(res, 200, { text: await report({ ha, devices, media, lists, supervisor, picture: () => portraits.status(), matter, matterCare: keeper ? { ...keeper.health(), history: keeper.history() } : null, note: "", app: null }) });
+    if (path === "/api/support/log") return json(res, 200, { lines: hubLog.recent(Math.min(2000, Number(q.get("n")) || 300)) });
+    if (path === "/api/support/home") return json(res, 200, { devices: await devices.all(), rooms: store.rooms() });
+    if (path === "/api/support/states") {
+      // What Home Assistant says of each thing, without anything that signs in or opens a door: no tokens, addresses of pictures or codes.
+      let want: RegExp; try { want = new RegExp(q.get("match") || ".", "i"); } catch { want = /./; }
+      const secret = /token|password|passwd|secret|access|api_?key|code|entity_picture|latitude|longitude|last_called/i;
+      const out = [...ha.states.values()].filter((st) => want.test(`${st.entity_id} ${String(st.attributes?.friendly_name ?? "")}`)).slice(0, 400)
+        .map((st) => ({ id: st.entity_id, state: st.state, changed: st.last_changed, updated: (st as any).last_updated, attributes: Object.fromEntries(Object.entries(st.attributes ?? {}).filter(([k]) => !secret.test(k))) }));
+      return json(res, 200, { states: out });
+    }
+    return json(res, 404, { error: "Not something this key can read." });
+  }
   if (!store.paired(key)) return json(res, 401, { code: "pair", error: "This device has not joined this home." });
   /** Writes one line in the home's change log, against this phone or tablet (and its person, when it has said who). */
   usedAt = Date.now();
@@ -640,6 +658,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     store.setPin(String(b.newPin));
     say("Changed the admin PIN");
     return json(res, 200, { ok: true });
+  }
+  // Read-only support access: switched on and off by the owner (PIN). The key is shown once, when it is made.
+  if (m === "GET" && path === "/api/support") return json(res, 200, { on: !!store.supportSince, since: store.supportSince });
+  if (m === "POST" && path === "/api/support") {
+    if (!isUnlocked(key)) return json(res, 403, { code: "pin", error: "Enter the PIN first." });
+    const on = !!(await body(req)).on;
+    if (!on) { store.supportStop(); say("turned off support access"); return json(res, 200, { on: false, since: "" }); }
+    const made = store.supportStart(); say("turned on read-only support access");
+    return json(res, 200, { on: true, since: store.supportSince, key: made });
   }
   if (m === "POST" && path === "/api/lock") { unlocked.delete(key); return json(res, 200, { ok: true }); }
   // A report is most needed when something is broken, so it does not wait for the hub to be well.

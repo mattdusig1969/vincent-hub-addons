@@ -42,6 +42,8 @@ interface Saved {
   paired?: Record<string, { name: string; since: string; person?: string; /** What this device may not control (rule ids). */ deny?: string[]; /** Set on the device that set the home up: its look is the home's look. */ owner?: boolean; /** This device's own look, where it differs from the home's. */ look?: DeviceLook }>;
   /** The PIN that lets a new phone or tablet join. Not the admin PIN: it opens no settings. Kept readable so the owner can look it up. */
   joinPin?: string;
+  /** A key that can only read what a report reads, for whoever is helping with this home. Only its fingerprint is kept. */
+  support?: { hash: string; since: string };
   /** Guest passes (a stay with a start and an end), what guests see, and the keys their phones were given. Kept apart from `paired`: a guest is never one of the household's devices. */
   guestPasses?: GuestPass[];
   guestInfo?: GuestInfo;
@@ -238,6 +240,11 @@ export const store = {
   },
   /** Every joined device goes back to following the home's look. */
   clearLooks(): void { for (const d of Object.values(saved.paired ?? {})) delete d.look; save(); },
+  /** Makes the read-only support key (replacing any earlier one) and returns it, this once. */
+  supportStart(): string { const key = `support-${randomBytes(24).toString("base64url")}`; saved.support = { hash: sha(key), since: new Date().toISOString() }; save(); return key; },
+  supportStop(): void { delete saved.support; save(); },
+  get supportSince(): string { return saved.support?.since ?? ""; },
+  isSupport(key: string): boolean { return key.startsWith("support-") && !!saved.support && saved.support.hash === sha(key); },
   get joinPin(): string { return saved.joinPin ?? ""; },
   get joinDeny(): string[] { return saved.joinDeny ?? []; },
   setJoinDeny(deny: string[]): void { if (deny.length) saved.joinDeny = deny; else delete saved.joinDeny; save(); },
