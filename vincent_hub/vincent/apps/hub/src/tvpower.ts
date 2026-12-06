@@ -29,7 +29,7 @@ async function tvHosts(): Promise<Map<string, string>> {
 }
 
 /** address -> hardware address, for everything the hub has spoken to lately. */
-async function neighbours(): Promise<Map<string, string>> {
+export async function neighbours(): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const text = await readFile("/proc/net/arp", "utf8").catch(() => new Promise<string>((ok) => execFile("arp", ["-an"], (_e, o) => ok(o ?? ""))));
   for (const line of text.split("\n")) {
@@ -47,6 +47,23 @@ function answers(host: string): Promise<boolean> {
     sock.once("connect", () => done(true)); sock.once("timeout", () => done(false)); sock.once("error", () => done(false));
   });
 }
+/**
+ * Whether a machine is at an address right now: it accepts, or plainly refuses, on one of the ports. Silence is no answer
+ * (the network's table can go on listing a machine for a while after it left).
+ */
+export async function machineAnswers(host: string, ports: number[]): Promise<boolean> {
+  const one = (port: number) => new Promise<boolean>((ok) => {
+    const sock = connect({ host, port, timeout: 1500 });
+    const done = (v: boolean) => { sock.destroy(); ok(v); };
+    sock.once("connect", () => done(true)); sock.once("timeout", () => done(false));
+    sock.once("error", (e: NodeJS.ErrnoException) => done(e.code === "ECONNREFUSED"));
+  });
+  return (await Promise.all([...new Set(ports)].slice(0, 6).map(one))).some(Boolean);
+}
+/** Knocks on every address of the hub's networks once, which fills the network's table. */
+export const walkNetwork = (): Promise<void> => findTv(["00:00:00:00:00:01"], true).then(() => {});
+/** The hub's own addresses on the home network. */
+export const ownAddresses = (): string[] => Object.values(networkInterfaces()).flatMap((nets) => (nets ?? []).filter((n) => n.family === "IPv4").map((n) => n.address));
 /** For a television's setup: whether the TV is answering on the network right now (so it is on, whatever Home Assistant believes). */
 export async function tvAnswers(entry: string): Promise<{ host: string; on: boolean } | undefined> {
   const host = (await tvHosts()).get(entry);

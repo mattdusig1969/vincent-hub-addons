@@ -18,6 +18,8 @@ export interface AppleSaved { lists: Record<string, { name: string; /** Shared w
 interface Saved {
   /** How to wake each TV that wakes by its hardware address, by the setup that brought it. */
   tvMacs?: Record<string, string>;
+  /** setup id -> the hardware address of the machine it was last seen working with (for finding it if its home address changes). */
+  hostMacs?: Record<string, string>;
   /** Apple Reminders, by the phone or tablet that set it up. */
   apple?: Record<string, AppleSaved>;
   /** How each host's name is written down when the people of this home say it ("hey vinsen"), learned on any device and used by all of them. */
@@ -406,6 +408,8 @@ export const store = {
   get allReminders(): Reminder[] { return saved.reminders ?? []; },
   setReminders(all: Reminder[]): void { saved.reminders = all.slice(-600); save(); },
   appleOf(deviceId: string): AppleSaved | undefined { const a = saved.apple?.[deviceId]; return a && { ...a, lists: { ...a.lists }, rows: a.rows.map((r) => ({ ...r })) }; },
+  hostMac(entry: string): string | undefined { return saved.hostMacs?.[entry]; },
+  setHostMac(entry: string, mac: string): void { saved.hostMacs = { ...saved.hostMacs, [entry]: mac }; save(); },
   tvMac(entry: string): string | undefined { return saved.tvMacs?.[entry]; },
   setTvMac(entry: string, mac: string): void { saved.tvMacs = { ...saved.tvMacs, [entry]: mac }; save(); },
   wakeTaught(): Record<string, string[]> { return Object.fromEntries(Object.entries(saved.wake ?? {}).map(([k, v]) => [k, [...v]])); },

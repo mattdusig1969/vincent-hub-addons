@@ -84,6 +84,8 @@ import { CustomPart } from "./custom.ts";
 import { ensureCredentials } from "./credentials.ts";
 import { brandList } from "./brands.ts";
 import { Network } from "./network.ts";
+import { AddressKeeper } from "./addresses.ts";
+import { machineAnswers, neighbours, ownAddresses, walkNetwork } from "./tvpower.ts";
 import { erase, erasePreview, report } from "./upkeep.ts";
 import { MatterKeeper } from "./matter.ts";
 import { changes } from "./changes.ts";
@@ -161,6 +163,17 @@ const repeatOf = (v: unknown): Repeat => (["day", "weekdays", "week", "month", "
 const portraits = new Portraits(dataDir, fileURLToPath(new URL("../../app/dist", import.meta.url)), () => changed());
 const flows = new Flows(ha, devices);
 const network = new Network(ha);
+// A device whose home address changed is found again by its hardware address, and its setup pointed there.
+const addresses = new AddressKeeper({
+  setupsText: () => readFile(`${process.env.VINCENT_HA_CONFIG ?? "/homeassistant"}/.storage/core.config_entries`, "utf8").catch(() => ""),
+  entries: () => ha.call({ type: "config_entries/get" }),
+  entities: () => ha.call({ type: "config/entity_registry/list" }),
+  state: (id) => ha.states.get(id)?.state,
+  rest: (method, path, body) => ha.restRaw(method, path, body),
+  table: neighbours, alive: machineAnswers, walk: walkNetwork, own: ownAddresses,
+  mac: (entry) => store.hostMac(entry), setMac: (entry, mac) => store.setHostMac(entry, mac),
+  log: (line) => console.log(line), now: () => Date.now(),
+});
 devices.makerAt = (ip) => network.makerAt(ip);
 // Echo speakers need a part the hub fetches once; and Amazon's sign-in page is shown from Home Assistant's own address.
 const echo = new Echo(ha, (method, path, data, timeout) => supervisor(method, path, timeout ?? 60_000, data));
@@ -292,7 +305,7 @@ setInterval(async () => {
   } catch { /* next time */ }
 }, 20_000);
 // A TV box whose link to the hub has gone quiet shows what it did hours ago. Checked each minute: sooner while somebody has the app open.
-setInterval(() => { if (ha.connected) devices.all().then(() => devices.refreshBoxes((streams.size ? 30 : 120) * 60_000)).then(() => devices.refreshTvs()).catch(() => {}); }, 60_000);
+setInterval(() => { if (ha.connected) devices.all().then(() => devices.refreshBoxes((streams.size ? 30 : 120) * 60_000)).then(() => devices.refreshTvs()).catch(() => {}).then(() => addresses.tick()).catch((e: Error) => console.log(`[address] look failed: ${e.message}`)); }, 60_000);
 // The hub keeps itself up to date: when a newer Vincent is out it is put on while nobody has the app open (or in the small hours), never in the middle of setting something up.
 let lastSeenOpen = Date.now();
 setInterval(async () => {
