@@ -768,7 +768,8 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       };
     }
     case "media": {
-      const st = s?.state === "playing" ? "playing" : s?.state === "paused" ? "paused" : s?.state === "off" ? "off" : "idle";
+      // "Playing", by a song that should have ended minutes ago with nothing said since: the player stopped and never said so (an Echo does this). It is not playing.
+      const st = s?.state === "playing" ? (playedOut(a, Date.now()) ? "idle" : "playing") : s?.state === "paused" ? "paused" : s?.state === "off" ? "off" : "idle";
       const sonos = integration === "sonos";
       // A Sonos lists its favourites as inputs too; those are shown as favourites, so only the real inputs stay here.
       let inputs = (Array.isArray(a.source_list) ? (a.source_list as string[]) : []).filter((x) => !sonos || /^(tv|line-in)$/i.test(x));
@@ -886,3 +887,14 @@ function tint(req: ControlRequest): Record<string, unknown> {
 function said(v: unknown): string | undefined { const t = typeof v === "string" ? v.trim() : ""; return t && !/^(undefined|null|none)$/i.test(t) ? t : undefined; }
 /** Its volume takes steps but not a level (Home Assistant's feature bits: 4 = set a level, 1024 = step). */
 function stepsOnly(a: Record<string, unknown>): boolean { const f = Number(a.supported_features ?? 0); return (f & 4) === 0 && (f & 1024) === 1024; }
+
+/**
+ * Whether a player that says "playing" has plainly run out: its song has a length and a place in it, and by those it
+ * ended more than three minutes ago, with no word from the player since. Something really playing would have moved on
+ * to the next song and said so. A stream with no length (a radio station, a TV) never counts.
+ */
+export function playedOut(a: Record<string, any>, now: number): boolean {
+  const length = Number(a.media_duration), at = Number(a.media_position), told = Date.parse(String(a.media_position_updated_at ?? ""));
+  if (!(length > 0) || !(at >= 0) || !Number.isFinite(told)) return false;
+  return now - (told + Math.max(0, length - at) * 1000) > 3 * 60_000;
+}
