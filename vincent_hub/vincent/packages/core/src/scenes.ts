@@ -142,6 +142,9 @@ export function alertSuggestion(when?: SceneWhen): string {
   const name = ev.name.replace(/^./, (c) => c.toUpperCase());
   if (ev.to === "ding") return `Someone rang the doorbell at ${ev.name}.`;
   if (ev.to === "motion") return `${name} sees someone or something moving.`;
+  if (ev.to === "sounding" || ev.to === "detected") return `${name} is going off.`;
+  if (ev.to === "wet") return `${name} has found water.`;
+  if (ev.to === "stuck") return `${name} is stuck.`;
   return when!.held ? `${name} has been ${ev.to} for ${spanWords(when!.held)}.` : `${name} ${triggerWords(ev.to).replace(/^opens$/, "is open").replace(/^closes$/, "is closed").replace(/^is switched /, "is ")}.`;
 }
 export const isTriggerTo = (v: unknown): v is TriggerTo => typeof v === "string" && v in TRIGGER_WORDS;
@@ -667,4 +670,107 @@ export function whenWords(when: SceneWhen): string {
   }
   const o = Math.abs(when.offset);
   return `${days}${o ? `, ${o} min ${when.offset < 0 ? "before" : "after"}` : " at"} ${when.at}`;
+}
+
+// Examples for this home
+
+/** One thing this home could do, made from what is really in it. Tapping it starts making it. */
+export interface HomeExample {
+  key: string;
+  group: "scene" | "auto" | "alert";
+  name: string;
+  icon: string;
+  /** What it does, in a sentence, naming the home's own things. */
+  words: string;
+  /** Where it is for: a room's name, or "Whole home". */
+  where: string;
+  /** What making it starts from. Nothing is saved until the household says so. */
+  draft: Omit<Scene, "id">;
+}
+
+/**
+ * Examples of scenes, automations and alerts for this home: only ones its own rooms and things can do.
+ * Scenes the household already has are left out.
+ */
+export function homeExamples(rooms: Room[], devices: Device[], scenes: Scene[]): HomeExample[] {
+  const out: HomeExample[] = [];
+  const EVERY = [0, 1, 2, 3, 4, 5, 6], WEEK = [1, 2, 3, 4, 5];
+  const roomName = (id: string) => rooms.find((r) => r.id === id)?.name ?? "";
+  const list = (names: string[]) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`);
+  const doing = (steps: ControlRequest[]) => { const w = sceneWords(steps, devices); return w.length <= 3 ? w.join(" · ") : `${w.slice(0, 2).join(" · ")} · and ${w.length - 2} more`; };
+  const filed = (steps: ControlRequest[]): { room: string; rooms?: string[] } => {
+    const r = [...new Set(steps.map((s) => find(devices, s.id)?.d.rooms[0] ?? "").filter(Boolean))];
+    return r.length === 1 ? { room: r[0] } : r.length > 1 && r.length <= 3 ? { room: WHOLE_HOME, rooms: r } : { room: WHOLE_HOME };
+  };
+  const whereOf = (f: { room: string; rooms?: string[] }) => (f.rooms?.length ? list(f.rooms.map(roomName)) : f.room === WHOLE_HOME ? "Whole home" : roomName(f.room));
+  const taken = (name: string) => scenes.some((s) => s.name.trim().toLowerCase() === name.toLowerCase()) || out.some((o) => o.name.toLowerCase() === name.toLowerCase());
+
+  // Scenes: the whole home's first, then one from each room in turn, so no single room fills the list.
+  const idea = (i: SceneIdea) => { if (!taken(i.name) || i.room !== WHOLE_HOME) out.push({ key: `scene:${i.key}`, group: "scene", name: i.name, icon: i.icon, words: doing(i.steps), where: i.room === WHOLE_HOME ? "Whole home" : roomName(i.room), draft: { name: i.name, room: i.room, icon: i.icon, steps: i.steps } }); };
+  for (const i of sceneIdeas(WHOLE_HOME, rooms, devices, scenes, [], 3)) idea(i);
+  const perRoom = rooms.map((r) => sceneIdeas(r.id, rooms, devices, scenes, [], 2));
+  for (let n = 0; n < 4 && out.length < 9; n++) for (const ideas of perRoom) if (ideas[n] && out.length < 9) idea(ideas[n]);
+
+  // Automations
+  const auto = (id: string, name: string, icon: string, steps: ControlRequest[], when: SceneWhen, more: { lasts?: number; announce?: string } = {}) => {
+    if ((!steps.length && !more.announce) || taken(name) || out.filter((o) => o.group === "auto").length >= 8) return;
+    const f = steps.length ? filed(steps) : { room: WHOLE_HOME };
+    const does = [doing(steps), more.announce ? `says “${more.announce}” aloud` : ""].filter(Boolean).join(", ");
+    out.push({ key: `auto:${id}`, group: "auto", name, icon, where: whereOf(f), words: `${whenWords(when)}: ${does}${more.lasts ? `, for ${spanWords(more.lasts)}` : ""}.`,
+      draft: { name, icon, ...f, steps, when, ...(more.lasts ? { lasts: more.lasts } : {}), ...(more.announce ? { announce: { text: more.announce, to: [] } } : {}) } });
+  };
+  const at = (time: string, days = EVERY): SceneWhen => ({ on: true, at: "time", time, offset: 0, days });
+  const sun = (which: "sunrise" | "sunset"): SceneWhen => ({ on: true, at: which, time: "19:00", offset: 0, days: EVERY });
+  const added = devices.filter((d) => d.status === "added");
+  // Everything that can be waited for, named the way the "when" picker names it.
+  const things = added.flatMap((d) => {
+    const settings = d.controls.some((c) => c.kind === "camera" || c.kind === "media");
+    return d.controls.filter((c) => triggerChoices(c).length > 0 && !(settings && c.kind === "switch"))
+      .map((c) => ({ c, d, room: d.rooms[0] ?? "", name: c.kind === "camera" || d.controls.length === 1 || c.name === d.name ? d.name : `${d.name} ${c.name}` }));
+  });
+  type Thing = (typeof things)[number];
+  const happens = (t: Thing, to: TriggerTo, more: Partial<SceneWhen> = {}): SceneWhen => ({ on: true, at: "event", time: "19:00", offset: 0, days: EVERY, event: { id: t.c.id, to, name: t.name }, ...more });
+  const all = partsOf(devices, WHOLE_HOME);
+  const outsideRooms = rooms.filter((r) => ["outside", "entry"].includes(roomKind(r))).map((r) => r.id);
+  const OUTSIDE = /porch|outdoor|outside|patio|garden|path|drive|yard|deck|flood|landscape/i;
+  const outside = all.filter((p) => isLight(p) && (outsideRooms.includes(p.d.rooms[0] ?? "") || OUTSIDE.test(`${p.d.name} ${p.c.name}`)));
+  const one = outside.length === 1 ? partName(outside[0]) : "";
+  const outName = one && one.length <= 18 ? one : "Outside lights";
+  auto("dusk", `${outName} at sunset`, "moon", outside.map((p) => on(p, 80, WARM)), sun("sunset"));
+  auto("late", `${outName} off at 11`, "off", outside.map(off), at("23:00"));
+  const locks = all.filter((p) => p.c.kind === "lock");
+  auto("lockup", locks.length === 1 ? `Lock ${partName(locks[0])} at 10`.slice(0, 30) : "Lock the doors at 10", "door", locks.map((p): ControlRequest => ({ id: p.c.id, action: "lock" })), at("22:00"));
+  // A way in (a lock, a door, a garage door) with a light in the same room: the light comes on for a while when someone comes in after dark.
+  const lightIn = (room: string) => all.filter((p) => isLight(p) && room && p.d.rooms[0] === room);
+  const way = things.map((t) => ({ t, to: (t.c.kind === "lock" ? "unlocked" : (t.c.kind === "cover" && t.c.door) || (t.c.kind === "sensor" && ["door", "garage"].includes(t.c.sense)) ? "open" : "") as TriggerTo | "", lights: lightIn(t.room) })).find((x) => x.to && x.lights.length);
+  if (way && way.to) auto("wayin", "Light the way in", "door", way.lights.slice(0, 3).map((p) => on(p, 80, WARM)), happens(way.t, way.to, { dark: true }), { lasts: 10 });
+  const cam = things.map((t) => ({ t, lights: lightIn(t.room) })).find((x) => x.t.c.kind === "camera" && x.lights.length && (outsideRooms.includes(x.t.room) || /garage|drive|front|back|yard|porch|patio|gate|door/i.test(`${x.t.name} ${roomName(x.t.room)}`)));
+  if (cam) auto("camlight", "Lights on when someone comes", "sun", cam.lights.slice(0, 3).map((p) => on(p, 100, CLEAR)), happens(cam.t, "motion", { dark: true }), { lasts: 10 });
+  const shades = all.filter((p) => p.c.kind === "cover" && !p.c.door && !/garage|door|gate/i.test(`${p.d.name} ${p.c.name}`));
+  auto("shadesup", "Shades open on weekdays", "sunrise", shades.map((p): ControlRequest => ({ id: p.c.id, action: "open" })), at("07:00", WEEK));
+  auto("shadesdown", "Shades close at sunset", "moon", shades.map((p): ControlRequest => ({ id: p.c.id, action: "close" })), sun("sunset"));
+  const isBell = (t: Thing) => t.c.kind === "camera" && (/door ?bell/i.test(`${t.d.name} ${t.d.model} ${t.c.name}`) || t.c.event?.kind === "ding");
+  const bell = things.find(isBell);
+  if (bell) auto("bellsay", "Say when the doorbell rings", "bell", [], happens(bell, "ding"), { announce: "Someone is at the door." });
+  const lights = all.filter(isLight);
+  if (lights.length >= 2) auto("lightsout", "Lights out at midnight", "off", lights.map(off), at("00:00"));
+
+  // Alerts: told when it happens, and nothing in the home changes.
+  const alert = (id: string, name: string, when: SceneWhen) => {
+    if (taken(name) || out.filter((o) => o.group === "alert").length >= 10) return;
+    const text = alertSuggestion(when);
+    out.push({ key: `alert:${id}`, group: "alert", name, icon: "bell", where: roomName(find(devices, when.event?.id ?? "")?.d.rooms[0] ?? "") || "Whole home", words: `${whenWords(when)}.`, draft: { name, room: WHOLE_HOME, icon: "bell", steps: [], when, notify: { text, to: [] } } });
+  };
+  const short = (lead: string, t: Thing, tail: string) => { let w = t.name.split(/\s+/); while (w.length > 1 && `${lead}${w.join(" ")}${tail}`.length > 30) w = w.slice(1); return `${lead}${w.join(" ")}${tail}`.slice(0, 30); };
+  const each = (pick: (t: Thing) => boolean, most: number, make: (t: Thing) => void) => things.filter(pick).slice(0, most).forEach(make);
+  each((t) => t.c.kind === "cover" && (!!t.c.door || /garage|door|gate/i.test(t.name)), 2, (t) => alert(`open:${t.c.id}`, short("", t, " left open"), happens(t, "open", { held: 15 })));
+  each((t) => t.c.kind === "lock", 2, (t) => alert(`unlocked:${t.c.id}`, short("", t, " left unlocked"), happens(t, "unlocked", { held: 10 })));
+  each(isBell, 1, (t) => alert(`ding:${t.c.id}`, "Doorbell", happens(t, "ding")));
+  each((t) => t.c.kind === "camera" && !isBell(t), 2, (t) => alert(`night:${t.c.id}`, short("Night: ", t, ""), happens(t, "motion", { between: { from: "23:00", to: "05:00" } })));
+  each((t) => t.c.kind === "sensor" && t.c.sense === "leak", 2, (t) => alert(`wet:${t.c.id}`, short("Water: ", t, ""), happens(t, "wet")));
+  each((t) => t.c.kind === "sensor" && ["smoke", "co", "gas"].includes(t.c.sense), 1, (t) => alert(`smoke:${t.c.id}`, short("", t, " goes off"), happens(t, "detected")));
+  each((t) => t.c.kind === "sensor" && ["door", "window", "garage"].includes(t.c.sense), 2, (t) => alert(`sopen:${t.c.id}`, short("", t, " left open"), happens(t, "open", { held: 10 })));
+  each((t) => t.c.kind === "alarm", 1, (t) => alert(`alarm:${t.c.id}`, "Alarm goes off", happens(t, "sounding")));
+  each((t) => t.c.kind === "robot", 1, (t) => alert(`stuck:${t.c.id}`, short("", t, " is stuck"), happens(t, "stuck")));
+  return out;
 }

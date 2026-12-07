@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { google, CloudLimit } from "./cloud.ts";
-import { CHARACTERS, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords, occasionAt, MOMENT_WORDS } from "../../../packages/core/src/index.ts";
+import { CHARACTERS, VOICE_LANGUAGES, CLIMATE_MODES, RULES, controlWords, ruleFor, type MediaItem, type Control, type ControlRequest, type Device, type Weather, type ListSummary, type Scene, type Room, type Timer, type FoodProfile, type Recipe, type RecipeCard, ALLERGENS, timerWords, occasionAt, MOMENT_WORDS } from "../../../packages/core/src/index.ts";
 
 export interface TalkTurn { role: "you" | "host"; text: string; /** Recipes shown under this answer, so "keep the first one" can be done. */ recipes?: { id: string; title: string }[] }
 export interface TalkHouse { devices: Device[]; rooms: Room[]; scenes: Scene[]; weather?: Weather; lists: ListSummary[]; timers: Timer[]; homeName: string; timeZone: string; /** What the household eats, and the names of the recipes it keeps. */ food?: FoodProfile; kept?: { id: string; title: string; minutes?: number; site?: string }[] }
@@ -513,6 +513,8 @@ export class Talk {
       pass = j.name;
     } catch (e) { if (e instanceof TalkRefusal) throw e; if (e instanceof CloudLimit) throw limitOf(e); console.log(`[talk] no pass: ${(e as Error).message}`); throw new TalkRefusal("offline", "The hub could not reach the internet, so chat cannot work right now."); }
     const { text: now } = houseNow(await this.deps.house(), true);
+    // The language the household chose for this host, by name: the service drifts into another one when the room's sound is unclear.
+    const tongue = VOICE_LANGUAGES.find((l) => l.accents.some((x) => x.id === voice.locale))?.name ?? "English";
     const said = earlier.slice(-12).map((t) => `${t.role === "you" ? "They" : "You"}: ${String(t.text).slice(0, 400)}`).join("\n");
     const ending = `\n\nWHEN TO STOP LISTENING (this is a spoken conversation; the microphone hears the whole room)
 - If the person says they are done (stop, stop listening, hang up, that's all, goodbye, never mind, or your name and "stop"), say goodbye in three words or fewer and call end_conversation.
@@ -520,7 +522,10 @@ export class Talk {
 - Never keep a conversation going for its own sake. When a request is done and nothing more is asked, a short acknowledgement is enough.
 
 SAYING NAMES
-Otto is pronounced like the word "auto" (AW-toh), never "Otta".`;
+Otto is pronounced like the word "auto" (AW-toh), never "Otta".
+
+YOUR LANGUAGE
+Speak ${tongue} and nothing else, every time. The microphone hears televisions, music and unclear sound: whatever language you think you hear, answer in ${tongue}. Change language only when the person plainly asks you to speak another one, and only for as long as they ask.`;
     const system = this.system(character, asker, now, true) + ending + (said ? `\n\nEARLIER IN THIS CONVERSATION (typed)\n${said}` : "");
     return {
       url: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(pass)}`,
