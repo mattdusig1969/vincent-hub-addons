@@ -464,6 +464,21 @@ export function stepWords(step: ControlRequest, devices: Device[]): string {
   }
 }
 
+/**
+ * The player a scene leaves someone wanting to control: a scene that starts something to watch or listen to names the
+ * TV box, TV or speaker it starts, so the app can open Media on it. Undefined for scenes that only set lights, locks and
+ * the like, or that turn things off.
+ */
+export function sceneOpens(scene: Pick<Scene, "steps">, devices: Device[]): string | undefined {
+  const media = scene.steps.flatMap((s) => {
+    if (s.action !== "play" && s.action !== "on") return [];
+    const c = devices.flatMap((d) => d.controls).find((x) => x.id === s.id);
+    return c && c.kind === "media" && (s.action === "play" || isScreen(c)) ? [{ s, c }] : [];
+  });
+  // A box with its own remote (an Apple TV) is what the hand reaches for; then what was asked to play; then a TV merely switched on.
+  return (media.find((x) => x.c.remote && x.s.action === "play") ?? media.find((x) => x.s.action === "play" && x.c.remote) ?? media.find((x) => x.c.remote) ?? media.find((x) => x.s.action === "play") ?? media[0])?.c.id;
+}
+
 /** What a scene does, as a few short lines. A long scene is counted up instead of listed. */
 export function sceneWords(steps: ControlRequest[], devices: Device[]): string[] {
   const known = steps.filter((s) => find(devices, s.id));

@@ -451,15 +451,20 @@ export class Devices {
   private async reconnect(box: string, entityId: string, why: string): Promise<boolean> {
     if (Date.now() - (this.reconnected.get(box) ?? 0) < 60_000) return false;
     this.reconnected.set(box, Date.now());
+    this.linking.add(box);
     console.log(`[tv] ${entityId} ${why}: connecting to it afresh`);
-    try { await this.ha.rest("POST", `/config/config_entries/entry/${box}/reload`); } catch (e) { console.log(`[tv] could not: ${(e as Error).message}`); return false; }
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 500));
-      const st = this.ha.states.get(entityId)?.state;
-      if (i > 1 && st && st !== "unavailable" && st !== "unknown") return true;
-    }
-    return false;
+    try {
+      try { await this.ha.rest("POST", `/config/config_entries/entry/${box}/reload`); } catch (e) { console.log(`[tv] could not: ${(e as Error).message}`); return false; }
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const st = this.ha.states.get(entityId)?.state;
+        if (i > 1 && st && st !== "unavailable" && st !== "unknown") return true;
+      }
+      return false;
+    } finally { this.linking.delete(box); }
   }
+  /** TV boxes whose link is being set up afresh this moment. */
+  private linking = new Set<string>();
 
   /** Looks for TV boxes that have sat "paused" or idle for hours, which is how a lost link shows, and connects to them afresh. */
   async refreshBoxes(quietMs: number): Promise<void> {
@@ -524,6 +529,9 @@ export class Devices {
 
   /** Commands only reach devices the household added. */
   async control(req: ControlRequest): Promise<void> {
+    // Remote presses made while a TV box's link is being set up afresh are let go (the one that found the link dead is
+    // sent again when it is back). Landing seconds late, a row of them would move things nobody meant to move.
+    if (req.action === "key") { const box = this.snap?.controls.get(req.id)?.box; if (box && this.linking.has(box)) throw new Error("Waking it. One moment."); }
     try { await this.act(req); } catch (e) {
       const ref = (await this.snapshot()).controls.get(req.id);
       if (!ref?.box || /unknown|not been added/.test((e as Error).message) || !(await this.reconnect(ref.box, ref.entityId, `refused a command (${(e as Error).message})`))) throw e;
@@ -638,10 +646,17 @@ export class Devices {
         if (!ref.remote || !word) throw new Error("unknown action");
         // A TV box that has dozed drops the first press while it reconnects (and answers with nothing a person can read).
         // Asked once more a moment later it nearly always takes it.
-        const press = () => this.ha.service("remote", "send_command", ref.remote!, { command: word });
+        // No pause after the press (the maker's own remote adds 0.4s to each): a swipe sends several in a row.
+        // A box whose link has gone dead can hang for many seconds before saying so: a press that has not landed in 4
+        // is given up on, so the link is set up afresh at once (see control) instead of after a long silence.
+        const press = () => Promise.race([
+          this.ha.service("remote", "send_command", ref.remote!, { command: word, delay_secs: 0 }),
+          new Promise((_, fail) => setTimeout(() => fail(new Error("no answer")), 4000)),
+        ]);
         // A TV or box that is off: switched on first, so the press lands on something that is listening.
         if (ref.domain === "media_player") await this.powerOn(req.id, 20_000).catch(() => {});
-        try { await press(); } catch {
+        try { await press(); } catch (e) {
+          if ((e as Error).message === "no answer") throw new Error("It did not take that press. Give it a moment to wake, then try again.");
           await new Promise((r) => setTimeout(r, 1200));
           try { await press(); } catch { throw new Error("It did not take that press. Give it a moment to wake, then try again."); }
         }
