@@ -331,6 +331,7 @@ const TOOLS = [{ functionDeclarations: [
       query: { type: "STRING", description: "What to play: an artist, song, album, style, station or playlist, in a few words." },
       room: { type: "STRING", description: "The room's name, exactly as in THE HOUSE NOW." },
       source: { type: "STRING", enum: ["favourites", "siriusxm", "radio", "spotify", "amazon"], description: "Only when the person has said which service they mean, or has just answered your question about it. Otherwise leave it out." },
+      speaker: { type: "STRING", description: "Only when the room has more than one speaker and the person has said which one, or has just answered your question about it: that speaker's name. Otherwise leave it out." },
     }, required: ["query", "room"] } },
   { name: "look_up", description: "Look something up on the internet and get a short answer: news, sports scores and schedules, opening hours, prices, who or what something is, the weather somewhere else or further ahead, anything recent or that you are not sure of.",
     parameters: { type: "OBJECT", properties: { question: { type: "STRING", description: "The question, complete in itself, with the place or date if it matters." } }, required: ["question"] } },
@@ -730,9 +731,17 @@ Speak ${tongue} and nothing else, every time. The microphone hears televisions, 
       const rank = (c: any) => (c.library !== "none" ? 0 : (c.inputs?.length ?? 0) >= 2 || c.remote ? 2 : 1);
       const here = speakers.filter((x) => x.d.rooms.includes(room.id)).sort((a, b) => rank(a.c) - rank(b.c));
       if (!here.length) return { ok: false, error: `There is no speaker in ${room.name}. Rooms with a speaker: ${withSpeakers.join(", ") || "none"}.` };
-      // A room with more than one player: the first that can find it plays it.
+      // More than one real speaker in the room (not counting TVs and switchers, which cannot be handed a name): the person
+      // is asked which, once, unless they said. With just one, it is simply used.
+      const real = here.filter((x) => rank(x.c) < 2);
+      // The speaker they named, loosely: "the echo" is the Kitchen Echo. The word that tells the speakers apart is what counts.
+      const bits = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !["the", "one", "speaker", "on", "in", "my", ...room.name.toLowerCase().split(/\s+/)].includes(w));
+      const said = bits(String(args.speaker ?? ""));
+      const named = said.length ? here.map((x) => ({ x, n: said.filter((w) => bits(labelOf(x.d, x.c)).some((l) => l.includes(w) || w.includes(l))).length })).filter((m) => m.n > 0).sort((a, b) => b.n - a.n)[0]?.x : undefined;
+      if (!named && real.length > 1) return { ok: false, ask: `Nothing is playing yet. ${room.name} has more than one speaker: ${real.map((x) => labelOf(x.d, x.c)).join(", ")}. Ask the person, in one short question, which they want it on. When they answer, call play_music again with that speaker.` };
+      // The first that can find it plays it.
       let found: Awaited<ReturnType<TalkDeps["music"]>> = null, on = here[0];
-      for (const x of here) {
+      for (const x of named ? [named] : here) {
         found = await this.deps.music(x.c.id, query, typeof args.source === "string" ? args.source : undefined).catch(() => null);
         if (found) { on = x; break; }
       }
