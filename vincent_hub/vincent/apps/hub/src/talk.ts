@@ -725,14 +725,21 @@ Speak ${tongue} and nothing else, every time. The microphone hears televisions, 
       const speakers = house.devices.filter((d) => d.status === "added").flatMap((d) => d.controls.filter((c) => c.kind === "media" && c.available).map((c) => ({ d, c })));
       const withSpeakers = [...new Set(speakers.flatMap((x) => x.d.rooms))].map((id) => house.rooms.find((r) => r.id === id)?.name).filter(Boolean);
       if (!room) return { ok: false, error: `Ask which room. Rooms with a speaker: ${withSpeakers.join(", ") || "none"}.` };
-      // A speaker that plays music from a library comes before a television.
-      const here = speakers.filter((x) => x.d.rooms.includes(room.id)).sort((a, b) => Number((a.c as any).library === "none") - Number((b.c as any).library === "none"));
+      // Which player in the room to ask first: a speaker with a music library, then any other speaker (an Echo), and only
+      // then a television or a switcher that offers a row of inputs (a Control4 zone), which cannot be handed a name.
+      const rank = (c: any) => (c.library !== "none" ? 0 : (c.inputs?.length ?? 0) >= 2 || c.remote ? 2 : 1);
+      const here = speakers.filter((x) => x.d.rooms.includes(room.id)).sort((a, b) => rank(a.c) - rank(b.c));
       if (!here.length) return { ok: false, error: `There is no speaker in ${room.name}. Rooms with a speaker: ${withSpeakers.join(", ") || "none"}.` };
-      const found = await this.deps.music(here[0].c.id, query, typeof args.source === "string" ? args.source : undefined);
+      // A room with more than one player: the first that can find it plays it.
+      let found: Awaited<ReturnType<TalkDeps["music"]>> = null, on = here[0];
+      for (const x of here) {
+        found = await this.deps.music(x.c.id, query, typeof args.source === "string" ? args.source : undefined).catch(() => null);
+        if (found) { on = x; break; }
+      }
       // More than one thing goes by that name: nothing was played. The host asks which, then calls again with the source.
       if (found && "choices" in found) return { ok: false, ask: `Nothing is playing yet. More than one thing is called that: ${found.choices.map((c) => `"${c.title}" on ${c.from} (source: ${c.source})`).join("; ")}. Ask the person, in one short question, which they mean. When they answer, call play_music again with that source.` };
       if (!found) return { ok: false, error: `Nothing called "${query}" could be found to play. Suggest they pick it under Media.` };
-      this.deps.say(`Played ${found.title} on ${labelOf(here[0].d, here[0].c)}, by asking the host`, "media");
+      this.deps.say(`Played ${found.title} on ${labelOf(on.d, on.c)}, by asking the host`, "media");
       const radio = found.from === "internet radio";
       return { ok: true, did: `Playing ${found.title} in ${room.name}, from ${found.from}`, ...({ from: found.from, ...(radio ? { note: "This is a radio station, so songs cannot be skipped or chosen. Say so in a few words. Connecting Spotify under Media gives albums and artists on demand." } : {}) } as object) };
     }
