@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { google } from "./cloud.ts";
 
-const MODEL = process.env.VINCENT_SPEAK_MODEL || "gemini-2.5-flash-preview-tts";
+const MODEL = process.env.VINCENT_SPEAK_MODEL || "gemini-3.8-flash-tts";
 const kept = new Map<string, { wav: Buffer; seconds: number }>();
 
 /** The words as the voice should read them: Otto is said like "auto", and the voices read the spelling as "Otta". */
