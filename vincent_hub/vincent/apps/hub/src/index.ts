@@ -732,6 +732,26 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   // The owner's device has no look of its own: the home's look IS its look. One left over from earlier would hide every change it makes.
   // (The one thing it may keep for itself is the host swiped to on its Home page; choosing a host in Settings clears that.)
   const mine: ReturnType<typeof store.lookOf> = store.isOwner(key) ? (({ character, rotate }) => ({ ...(character ? { character } : {}), ...(rotate ? { rotate } : {}) }))(store.lookOf(key)) : store.lookOf(key);
+  // The iPhone's Home Screen widget: a little of the home, small enough to ask for often, at home or from away.
+  if (m === "GET" && path === "/api/widget") {
+    const cs = (await devices.all()).filter((d) => d.status === "added").flatMap((d) => d.controls.filter((c) => c.available));
+    const alarm = cs.find((c) => c.kind === "alarm");
+    const open = new Set<string>();
+    if (alarm?.kind === "alarm") for (const z of alarm.zones ?? []) if (z.open && !z.bypassed && !z.offline && (z.kind === "door" || z.kind === "window")) open.add(z.name);
+    for (const c of cs) if (c.kind === "sensor" && c.on === true && (c.sense === "door" || c.sense === "window" || c.sense === "garage")) open.add(c.name);
+    for (const c of cs) if (c.kind === "cover" && c.door && c.open) open.add(c.name);
+    const list = (await scenesNow()).filter((x) => x.steps.length);
+    const w = place.weather();
+    return json(res, 200, {
+      home: store.homeName,
+      scenes: [...list.filter((x) => !x.room && !x.rooms?.length), ...list.filter((x) => !(!x.room && !x.rooms?.length))].slice(0, 8).map((x) => ({ id: x.id, name: x.name, icon: x.icon })),
+      ...(alarm?.kind === "alarm" ? { alarm: { state: alarm.state, ready: alarm.ready !== false } } : {}),
+      open: [...open].slice(0, 12),
+      unlocked: cs.filter((c) => c.kind === "lock" && c.locked === false).map((c) => c.name).slice(0, 12),
+      ...(w ? { weather: { temperature: w.temperature, unit: w.unit, condition: w.condition } } : {}),
+      ...(nowPlaying.lookOf(me.id) ? { look: nowPlaying.lookOf(me.id) } : {}),
+    });
+  }
   if (m === "GET" && path === "/api/devices")
     return json(res, 200, {
       // A player showing no picture of its own (a radio station) wears the picture of what was started on it; a TV box

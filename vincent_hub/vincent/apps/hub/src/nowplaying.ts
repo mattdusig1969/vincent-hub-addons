@@ -164,6 +164,9 @@ export class NowPlaying {
     this.save();
   }
 
+  /** The colours this phone's app last said it wears (the style chosen there), if it has said. */
+  lookOf(phone: string): Look | undefined { return this.regs[phone]?.look; }
+
   /** What the phone's app reports: its tokens, and a card ended or swiped away. */
   register(phone: string, b: Record<string, unknown>): boolean {
     const token = typeof b.token === "string" && /^[0-9a-f]{32,400}$/i.test(b.token) ? b.token.toLowerCase() : undefined;
