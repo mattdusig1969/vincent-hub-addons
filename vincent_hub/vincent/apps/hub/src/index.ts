@@ -744,7 +744,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const w = place.weather();
     return json(res, 200, {
       home: store.homeName,
-      scenes: [...list.filter((x) => !x.room && !x.rooms?.length), ...list.filter((x) => !(!x.room && !x.rooms?.length))].slice(0, 8).map((x) => ({ id: x.id, name: x.name, icon: x.icon })),
+      scenes: [...list.filter((x) => !x.room && !x.rooms?.length), ...list.filter((x) => !(!x.room && !x.rooms?.length))].slice(0, 40).map((x) => ({ id: x.id, name: x.name, icon: x.icon })),
       ...(alarm?.kind === "alarm" ? { alarm: { state: alarm.state, ready: alarm.ready !== false } } : {}),
       open: [...open].slice(0, 12),
       unlocked: cs.filter((c) => c.kind === "lock" && c.locked === false).map((c) => c.name).slice(0, 12),
