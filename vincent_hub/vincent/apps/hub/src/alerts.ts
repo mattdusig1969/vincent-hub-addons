@@ -33,6 +33,19 @@ export class Alerts {
     return true;
   }
   forget(device: string) { if (this.regs[device]) { delete this.regs[device]; this.save(); } }
+  /** A silent message to every phone: "the home changed, let your widgets look again". Nothing is shown or sounded. */
+  async nudge(): Promise<void> {
+    const seen = new Set<string>();
+    const who = Object.keys(this.regs).filter((d) => !seen.has(this.regs[d].token) && !!seen.add(this.regs[d].token));
+    await Promise.all(who.map(async (d) => {
+      const reg = this.regs[d];
+      for (const env of (reg.env ? [reg.env] : ["production", "sandbox"]) as Env[]) {
+        const r = await applePush(env, reg.token, { aps: { "content-available": 1 }, widget: 1 }, 5, "widget");
+        if (r.status === 200 || (r.reason !== "BadDeviceToken" && r.reason !== "BadEnvironmentKeyInToken")) return;
+      }
+    }));
+  }
+
   /** The devices that can be reached. */
   reachable(): string[] { return Object.keys(this.regs); }
 

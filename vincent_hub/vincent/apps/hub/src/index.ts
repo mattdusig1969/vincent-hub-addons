@@ -271,11 +271,56 @@ const remoteWanted = () => process.env.VINCENT_REMOTE !== "0" && store.setUp && 
 setInterval(() => { if (remoteWanted()) remote.start(); else remote.stop(); }, 60_000);
 setTimeout(() => { if (remoteWanted()) remote.start(); }, 45_000);
 
+/**
+ * What the phone's widgets show of the home's devices (GET /api/widget): the alarm, what is open, the locks and garage
+ * doors, each room's lights and temperature, the thermostats and the speakers. Short lists: a widget is small.
+ */
+async function widgetThings() {
+  const ds = (await devices.all()).filter((d) => d.status === "added");
+  const all = ds.flatMap((d) => d.controls.filter((c) => c.available).map((c) => ({ d, c, name: c.name === d.name || d.controls.length === 1 ? d.name : `${d.name} ${c.name}` })));
+  const roomName = (d: (typeof ds)[number]) => store.rooms().find((r) => d.rooms.includes(r.id))?.name ?? "";
+  const alarm = all.find((x) => x.c.kind === "alarm");
+  const open = new Set<string>();
+  if (alarm?.c.kind === "alarm") for (const z of alarm.c.zones ?? []) if (z.open && !z.bypassed && !z.offline && (z.kind === "door" || z.kind === "window")) open.add(z.name);
+  for (const { c } of all) if (c.kind === "sensor" && c.on === true && (c.sense === "door" || c.sense === "window" || c.sense === "garage")) open.add(c.name);
+  for (const { c } of all) if (c.kind === "cover" && c.door && c.open) open.add(c.name);
+  const rooms = store.rooms().map((r) => {
+    const here = all.filter((x) => x.d.rooms.includes(r.id));
+    const lights = here.flatMap((x) => (x.c.kind === "light" && !x.c.more ? [{ id: x.c.id, name: x.name, on: x.c.on }] : [])).slice(0, 8);
+    const t = here.flatMap((x) => (x.c.kind === "climate" && typeof x.c.current === "number" ? [x.c.current] : x.c.kind === "sensor" && x.c.sense === "temperature" && typeof x.c.value === "number" ? [x.c.value] : []))[0];
+    return { id: r.id, name: r.name, lights, ...(t === undefined ? {} : { temp: Math.round(t) }) };
+  }).filter((r) => r.lights.length || r.temp !== undefined).slice(0, 24);
+  return {
+    alarm: alarm?.c.kind === "alarm" ? { id: alarm.c.id, state: alarm.c.state, ready: alarm.c.ready !== false, modes: alarm.c.modes, needsCode: !!alarm.c.needsCode, armCode: !!alarm.c.armCode } : undefined,
+    open: [...open].slice(0, 12),
+    locks: all.flatMap((x) => (x.c.kind === "lock" ? [{ id: x.c.id, name: x.name, locked: x.c.locked }] : [])).slice(0, 8),
+    doors: all.flatMap((x) => (x.c.kind === "cover" && x.c.door ? [{ id: x.c.id, name: x.name, open: x.c.open }] : [])).slice(0, 6),
+    rooms,
+    climate: all.flatMap((x) => (x.c.kind === "climate" ? [{ id: x.c.id, name: x.name, room: roomName(x.d), current: x.c.current, target: x.c.target, low: x.c.low, high: x.c.high, mode: x.c.mode, doing: x.c.doing }] : [])).slice(0, 12),
+    players: all.flatMap((x) => (x.c.kind === "media" ? [{ id: x.c.id, name: x.name, room: roomName(x.d), state: x.c.state, title: x.c.title, artist: x.c.artist }] : [])).slice(0, 24),
+  };
+}
+// The widgets are told to look again (a silent message to each phone) when the alarm changes, or a door, a window, a
+// lock or a garage door does. At most once a minute: a phone that is sent these too often stops being given them.
+let widgetSeen = "", widgetCheck: NodeJS.Timeout | undefined, widgetTold = 0;
+const watchWidgets = () => {
+  if (widgetCheck) return;
+  widgetCheck = setTimeout(async () => {
+    widgetCheck = undefined;
+    try {
+      const t = await widgetThings(), now = JSON.stringify([t.alarm?.state, t.open, t.locks.map((l) => l.locked), t.doors.map((d) => d.open)]);
+      if (widgetSeen && now !== widgetSeen) { widgetTold = Date.now(); alerts.nudge().catch(() => {}); }
+      widgetSeen = now;
+    } catch { /* next change */ }
+  }, Math.max(2_000, 60_000 - (Date.now() - widgetTold)));
+};
+
 // Push: one debounced "changed" to every open app.
 const streams = new Set<ServerResponse>();
 let pending: NodeJS.Timeout | undefined;
 const changed = () => {
   remote.changed();
+  watchWidgets();
   if (pending) return;
   pending = setTimeout(() => { pending = undefined; for (const s of streams) s.write("event: changed\ndata: 1\n\n"); }, 150);
 };
@@ -734,20 +779,20 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const mine: ReturnType<typeof store.lookOf> = store.isOwner(key) ? (({ character, rotate }) => ({ ...(character ? { character } : {}), ...(rotate ? { rotate } : {}) }))(store.lookOf(key)) : store.lookOf(key);
   // The iPhone's Home Screen widget: a little of the home, small enough to ask for often, at home or from away.
   if (m === "GET" && path === "/api/widget") {
-    const cs = (await devices.all()).filter((d) => d.status === "added").flatMap((d) => d.controls.filter((c) => c.available));
-    const alarm = cs.find((c) => c.kind === "alarm");
-    const open = new Set<string>();
-    if (alarm?.kind === "alarm") for (const z of alarm.zones ?? []) if (z.open && !z.bypassed && !z.offline && (z.kind === "door" || z.kind === "window")) open.add(z.name);
-    for (const c of cs) if (c.kind === "sensor" && c.on === true && (c.sense === "door" || c.sense === "window" || c.sense === "garage")) open.add(c.name);
-    for (const c of cs) if (c.kind === "cover" && c.door && c.open) open.add(c.name);
+    const t = await widgetThings();
     const list = (await scenesNow()).filter((x) => x.steps.length);
     const w = place.weather();
+    // The owner's rules hold here too: what this device may not control is not offered as a button.
+    const may = (kind: string) => !barred(kind);
     return json(res, 200, {
       home: store.homeName,
       scenes: [...list.filter((x) => !x.room && !x.rooms?.length), ...list.filter((x) => !(!x.room && !x.rooms?.length))].slice(0, 40).map((x) => ({ id: x.id, name: x.name, icon: x.icon })),
-      ...(alarm?.kind === "alarm" ? { alarm: { state: alarm.state, ready: alarm.ready !== false } } : {}),
-      open: [...open].slice(0, 12),
-      unlocked: cs.filter((c) => c.kind === "lock" && c.locked === false).map((c) => c.name).slice(0, 12),
+      ...(t.alarm ? { alarm: { ...t.alarm, may: may("alarm") } } : {}),
+      open: t.open,
+      unlocked: t.locks.filter((l) => !l.locked).map((l) => l.name),
+      locks: may("lock") ? t.locks : [], doors: may("cover") ? t.doors : [],
+      rooms: may("light") ? t.rooms : t.rooms.map((r) => ({ ...r, lights: [] })).filter((r) => r.temp !== undefined),
+      climate: may("climate") ? t.climate : [], players: may("media") ? t.players : [],
       ...(w ? { weather: { temperature: w.temperature, unit: w.unit, condition: w.condition } } : {}),
       ...(nowPlaying.lookOf(me.id) ? { look: nowPlaying.lookOf(me.id) } : {}),
     });

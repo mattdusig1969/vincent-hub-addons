@@ -92,7 +92,7 @@ export async function google(path: string, body: unknown, o: { kind: GoogleKind;
  * One message for a phone's Lock Screen card, sent through our service (which holds the app's push key).
  * The answer is Apple's: `status` 200 when taken, otherwise its `reason`. Status 0 = our service could not be asked.
  */
-export async function applePush(env: "production" | "sandbox", token: string, payload: object, priority: 5 | 10, kind?: "alert"): Promise<{ status: number; reason?: string }> {
+export async function applePush(env: "production" | "sandbox", token: string, payload: object, priority: 5 | 10, kind?: "alert" | "widget"): Promise<{ status: number; reason?: string }> {
   try {
     const id = await who();
     const r = await fetch(`${CLOUD}/api/push`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.hub}.${id.secret}` }, body: JSON.stringify({ env, token, payload, priority, ...(kind ? { kind } : {}) }), signal: AbortSignal.timeout(15_000) });
