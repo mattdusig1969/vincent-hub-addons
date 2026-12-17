@@ -733,7 +733,10 @@ Speak ${tongue} and nothing else, every time. The microphone hears televisions, 
       if (!here.length) return { ok: false, error: `There is no speaker in ${room.name}. Rooms with a speaker: ${withSpeakers.join(", ") || "none"}.` };
       // More than one real speaker in the room (not counting TVs and switchers, which cannot be handed a name): the person
       // is asked which, once, unless they said. With just one, it is simply used.
-      const real = here.filter((x) => rank(x.c) < 2);
+      // A voice speaker (Home Assistant Voice) is for talking; music goes to the room's real speaker when it has one.
+      const voiceBox = (x: { d: Device }) => /home assistant voice|voice pe/i.test(x.d.model);
+      if (here.some((x) => rank(x.c) < 2 && !voiceBox(x))) here.sort((a, b) => Number(voiceBox(a)) - Number(voiceBox(b)));
+      const real = here.filter((x) => rank(x.c) < 2 && !(voiceBox(x) && here.some((y) => rank(y.c) < 2 && !voiceBox(y))));
       // The speaker they named, loosely: "the echo" is the Kitchen Echo. The word that tells the speakers apart is what counts.
       const bits = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !["the", "one", "speaker", "on", "in", "my", ...room.name.toLowerCase().split(/\s+/)].includes(w));
       const said = bits(String(args.speaker ?? ""));

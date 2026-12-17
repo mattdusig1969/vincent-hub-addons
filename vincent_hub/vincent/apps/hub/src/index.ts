@@ -514,11 +514,12 @@ const wavOf = (pcm: Buffer, rate: number): Buffer => {
   return Buffer.concat([head, pcm]);
 };
 const hostVoice = () => { const who = CHARACTERS.find((c) => c.id === store.character) ?? CHARACTERS[0], v = store.voices[who.id]; return { who, voice: v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id) }; };
+const voiceTurns = new Map<string, { at: number; turns: { role: "you" | "host"; text: string }[] }>();
 const voicebox = new VoiceBox(ha, {
   hear: async (pcm, rate) => {
-    const r = await askGoogle(`v1beta/models/${process.env.VINCENT_TALK_MODEL || "gemini-3.8-flash"}:generateContent`, {
-      contents: [{ role: "user", parts: [{ text: "Write down exactly what the person says in this recording, in English. Reply with only their words. If nobody speaks, reply with nothing at all." }, { inlineData: { mimeType: "audio/wav", data: wavOf(pcm, rate).toString("base64") } }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 200 },
+    const r = await askGoogle(`v1beta/models/${process.env.VINCENT_QUICK_MODEL || "gemini-3.5-flash-lite"}:generateContent`, {
+      contents: [{ role: "user", parts: [{ text: "Write down exactly what the person says in this recording, in English, even if it is a single word. Reply with only their words. If there is truly no speech, reply with nothing at all." }, { inlineData: { mimeType: "audio/wav", data: wavOf(pcm, rate).toString("base64") } }] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "low" } },
     }, { kind: "talk", device: "voice", timeout: 20_000, what: "hear" });
     const j: any = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`the words were not made out (${r.status})`);
@@ -532,8 +533,12 @@ const voicebox = new VoiceBox(ha, {
     const { who } = hostVoice();
     console.log(`[voicebox] ${me.name}${room ? ` in ${room}` : ""}: "${said.slice(0, 80)}"`);
     try {
-      const out = await new Talk(talkDeps(me, "", {}, who.id, say)).quick(who.id, said, { ...me, room, character: who.id });
+      // What was said a moment ago is remembered, so "the office" answers the host's "which room?".
+      const mem = voiceTurns.get(me.id), turns = mem && Date.now() - mem.at < 120_000 ? mem.turns : [];
+      const talk = new Talk(talkDeps(me, "", {}, who.id, say)), asker = { ...me, room, character: who.id };
+      const out = turns.length ? await talk.reply(who.id, [...turns, { role: "you", text: said }], asker, undefined, {}) : await talk.quick(who.id, said, asker);
       if (out.did.length) changed();
+      voiceTurns.set(me.id, { at: Date.now(), turns: [...turns, { role: "you" as const, text: said }, { role: "host" as const, text: out.text }].slice(-8) });
       return out.text;
     } catch (e) { if (e instanceof TalkRefusal) return e.message; throw e; }
   },
