@@ -69,6 +69,8 @@ import { HouseLine } from "./houseline.ts";
 import { Talk, TalkRefusal, type TalkDeps } from "./talk.ts";
 import { draftScene } from "./scenedraft.ts";
 import { speak, speakStream } from "./speak.ts";
+import { VoiceBox } from "./voicebox.ts";
+import { google as askGoogle } from "./cloud.ts";
 import { Place } from "./place.ts";
 import { Lists } from "./lists.ts";
 import { Recipes, RecipeRefusal, shoppingPlan } from "./recipes.ts";
@@ -318,6 +320,38 @@ const watchWidgets = () => {
 // Push: one debounced "changed" to every open app.
 const streams = new Set<ServerResponse>();
 let pending: NodeJS.Timeout | undefined;
+/** What the host may do for one asker: a phone or tablet, or a voice speaker in a room. */
+type TalkMe = { id: string; name: string; person: string; deny: string[] };
+function talkDeps(me: TalkMe, key: string, mine: { voices?: Record<string, { locale: string; voice: string }> }, character: string, say: (what: string, kind?: string) => void): TalkDeps {
+  return {
+      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: homeZone(), food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
+      control: (r) => devices.control(r),
+      runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
+      music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
+      setTimer: (seconds, name) => store.addTimer({ seconds, name, by: me.person || me.name, made: me.id }),
+      stopTimer: (id) => { store.removeTimer(id); },
+      remind: (text, at, repeat) => { store.addReminder({ text, at: at.toISOString(), repeat: repeatOf(repeat), for: "", by: me.person || me.name, made: me.id }); say(`Set the reminder "${text.slice(0, 60)}" by asking the host`); },
+      listAdd: (id, text) => lists.change(id, { op: "add", text }),
+      findRecipes: (request, serves, anyway) => recipes.find(request, { serves, device: me.id, anyway }),
+      keepRecipe: async (id) => { const r = await recipes.keep(id, me.person || me.name); say(`Kept the recipe "${r.title}" by asking the host`, "lists"); changed(); return r; },
+      setFood: (f) => { const out = recipes.setProfile(f); changed(); return out; },
+      recipe: (id) => recipes.get(id),
+      shopRecipe: async (id, serves) => { const got = recipes.get(id)!; const f = recipes.profile(); const x = await shopFor(got.r.ingredients.map((l) => usWords(scaleLine(l, (serves ?? f.people ?? got.r.serves) / (got.r.serves || 1), f.units), f.units === "us"))); say(`Put the ingredients for "${got.r.title}" on the shopping list by asking the host`, "lists"); changed(); return x; },
+      forgetRecipe: (id) => { const t = recipes.remove(id); if (t) { say(`Removed the recipe "${t}" by asking the host`, "lists"); changed(); } return t; },
+      input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
+      say,
+      // Asked of the host ("tell the dogs we miss them"): the words in the host's voice on the home's screens, never back on the asker's own.
+      announce: async (text, roomId) => {
+        if (me.deny.includes("announce")) throw new Error("This device is not allowed to make announcements. The home's owner can change that in Settings.");
+        const who = CHARACTERS.find((c) => c.id === character) ?? CHARACTERS[0], v = mine.voices?.[who.id] ?? store.voices[who.id];
+        const { wav, seconds } = await speak(text, v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id));
+        const n = intercom.say(me.person || me.name, roomId ? [`room:${roomId}`] : [], wav, "audio/wav", seconds + 1, me.id);
+        if (n) say(`Announced${roomId ? ` in the ${store.rooms().find((r) => r.id === roomId)?.name ?? "room"}` : ""} by asking the host`, "settings");
+        return n;
+      },
+  };
+}
+
 const changed = () => {
   remote.changed();
   watchWidgets();
@@ -447,6 +481,7 @@ setInterval(() => {
 }, 5000);
 
 ha.onChange = (entityId) => {
+  if (entityId.startsWith("assist_satellite.")) voicebox.note(entityId, ha.states.get(entityId)?.state ?? "");
   if (devices.shown(entityId)) remote.changed();
   if (entityId === "") { devices.invalidate(); changed(); }
   else if (devices.shown(entityId) || place.shows(entityId) || lists.shows(entityId)) changed();
@@ -470,6 +505,48 @@ setInterval(async () => {
     sceneFires(s, whenWords(w)).catch((e: Error) => console.log(`[scenes] "${s.name}" did not run on its schedule: ${e.message}`));
   });
 }, 30_000);
+
+// A voice speaker in a room (Home Assistant Voice): the home's host hears it, answers it and speaks through it (voicebox.ts).
+const wavOf = (pcm: Buffer, rate: number): Buffer => {
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + pcm.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([head, pcm]);
+};
+const hostVoice = () => { const who = CHARACTERS.find((c) => c.id === store.character) ?? CHARACTERS[0], v = store.voices[who.id]; return { who, voice: v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id) }; };
+const voicebox = new VoiceBox(ha, {
+  hear: async (pcm, rate) => {
+    const r = await askGoogle(`v1beta/models/${process.env.VINCENT_TALK_MODEL || "gemini-3.8-flash"}:generateContent`, {
+      contents: [{ role: "user", parts: [{ text: "Write down exactly what the person says in this recording, in English. Reply with only their words. If nobody speaks, reply with nothing at all." }, { inlineData: { mimeType: "audio/wav", data: wavOf(pcm, rate).toString("base64") } }] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 200 },
+    }, { kind: "talk", device: "voice", timeout: 20_000, what: "hear" });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`the words were not made out (${r.status})`);
+    return (j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? "").join("").trim().replace(/^["“]|["”]$/g, "").slice(0, 300);
+  },
+  answer: async (said, device) => {
+    const d = device ? (await devices.all()).find((x) => x.id === device) : undefined;
+    const room = store.rooms().find((r) => d?.rooms.includes(r.id))?.name;
+    const me = { id: `voice-${(device || "speaker").slice(0, 10)}`, name: d?.name ?? "The voice speaker", person: "", deny: [] as string[] };
+    const say = (what: string, kind = "settings") => { if (what) changes.add(me.name, what, kind); };
+    const { who } = hostVoice();
+    console.log(`[voicebox] ${me.name}${room ? ` in ${room}` : ""}: "${said.slice(0, 80)}"`);
+    try {
+      const out = await new Talk(talkDeps(me, "", {}, who.id, say)).quick(who.id, said, { ...me, room, character: who.id });
+      if (out.did.length) changed();
+      return out.text;
+    } catch (e) { if (e instanceof TalkRefusal) return e.message; throw e; }
+  },
+  say: async (text) => {
+    const pieces: Buffer[] = []; let rate = 24000;
+    await speakStream(text.slice(0, 600), hostVoice().voice, "voice", (pcm, r) => { rate = r; pieces.push(Buffer.from(pcm, "base64")); });
+    return { rate, pcm: Buffer.concat(pieces) };
+  },
+});
+voicebox.listen();
+const voiceCheck = () => { if (ha.connected && store.setUp) devices.all().then((all) => voicebox.ensure((id) => all.some((d) => d.id === id && d.status === "added"))).catch(() => {}); };
+setInterval(voiceCheck, 60_000);
+setTimeout(voiceCheck, 25_000);
 
 ha.start();
 // A first look at the home network soon after starting, so the answer is ready when someone opens Add a device.
@@ -897,33 +974,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   if (m === "POST" && (path === "/api/talk" || path === "/api/talk/live" || path === "/api/talk/act" || path === "/api/talk/quick" || path === "/api/talk/voice")) {
     const b = await body(req);
-    const deps: TalkDeps = {
-      house: async () => ({ devices: await devices.all(), rooms: store.rooms(), scenes: await scenesNow(), weather: place.weather(), lists: lists.all(), timers: store.timers(me.id), homeName: store.homeName, timeZone: homeZone(), food: recipes.profile(), kept: recipes.all().map((r) => ({ id: r.id, title: r.title, minutes: r.minutes, site: r.site })) }),
-      control: (r) => devices.control(r),
-      runScene: async (scene, allowed) => { sceneSays(scene); const all = await devices.all(), kind = (id: string) => all.flatMap((d) => d.controls).find((c) => c.id === id)?.kind ?? ""; return scenes.run(scene.steps.filter((st) => allowed(kind(st.id)))); },
-      music: (speaker, query, from) => { nowPlaying.note(me.id, speaker); return media.playByName(speaker, query, { from, stars: (store.starsOf(key) ?? []) as any }); },
-      setTimer: (seconds, name) => store.addTimer({ seconds, name, by: me.person || me.name, made: me.id }),
-      stopTimer: (id) => { store.removeTimer(id); },
-      remind: (text, at, repeat) => { store.addReminder({ text, at: at.toISOString(), repeat: repeatOf(repeat), for: "", by: me.person || me.name, made: me.id }); say(`Set the reminder "${text.slice(0, 60)}" by asking the host`); },
-      listAdd: (id, text) => lists.change(id, { op: "add", text }),
-      findRecipes: (request, serves, anyway) => recipes.find(request, { serves, device: me.id, anyway }),
-      keepRecipe: async (id) => { const r = await recipes.keep(id, me.person || me.name); say(`Kept the recipe "${r.title}" by asking the host`, "lists"); changed(); return r; },
-      setFood: (f) => { const out = recipes.setProfile(f); changed(); return out; },
-      recipe: (id) => recipes.get(id),
-      shopRecipe: async (id, serves) => { const got = recipes.get(id)!; const f = recipes.profile(); const x = await shopFor(got.r.ingredients.map((l) => usWords(scaleLine(l, (serves ?? f.people ?? got.r.serves) / (got.r.serves || 1), f.units), f.units === "us"))); say(`Put the ingredients for "${got.r.title}" on the shopping list by asking the host`, "lists"); changed(); return x; },
-      forgetRecipe: (id) => { const t = recipes.remove(id); if (t) { say(`Removed the recipe "${t}" by asking the host`, "lists"); changed(); } return t; },
-      input: (id, source) => { nowPlaying.note(me.id, id); return media.play(id, { kind: "input", id: source, title: source }); },
-      say,
-      // Asked of the host ("tell the dogs we miss them"): the words in the host's voice on the home's screens, never back on the asker's own.
-      announce: async (text, roomId) => {
-        if (me.deny.includes("announce")) throw new Error("This device is not allowed to make announcements. The home's owner can change that in Settings.");
-        const who = CHARACTERS.find((c) => c.id === String(b.character ?? mine.character ?? store.character)) ?? CHARACTERS[0], v = mine.voices?.[who.id] ?? store.voices[who.id];
-        const { wav, seconds } = await speak(text, v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id));
-        const n = intercom.say(me.person || me.name, roomId ? [`room:${roomId}`] : [], wav, "audio/wav", seconds + 1, me.id);
-        if (n) say(`Announced${roomId ? ` in the ${store.rooms().find((r) => r.id === roomId)?.name ?? "room"}` : ""} by asking the host`, "settings");
-        return n;
-      },
-    };
+    const deps = talkDeps(me, key, mine, String(b.character ?? mine.character ?? store.character), say);
     const asker = { ...me, room: store.rooms().find((r) => r.id === String(b.room ?? ""))?.name };
     const talk = new Talk(deps), who = String(b.character ?? mine.character ?? store.character);
     const earlier = (Array.isArray(b.turns) ? b.turns : []).filter((t: any) => t && (t.role === "you" || t.role === "host") && typeof t.text === "string" && t.text.trim());
