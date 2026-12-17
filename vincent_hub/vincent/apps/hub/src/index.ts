@@ -513,12 +513,24 @@ const wavOf = (pcm: Buffer, rate: number): Buffer => {
   head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([head, pcm]);
 };
-const hostVoice = () => { const who = CHARACTERS.find((c) => c.id === store.character) ?? CHARACTERS[0], v = store.voices[who.id]; return { who, voice: v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id) }; };
+const hostVoice = (id?: string) => { const who = CHARACTERS.find((c) => c.id === (id ?? store.character)) ?? CHARACTERS[0], v = store.voices[who.id]; return { who, voice: v && who.voices.some((x) => x.id === v.voice) ? v : defaultVoice(who.id) }; };
+// A host called by name at the start ("Roxy, turn off the lights") is the one who answers, in their own voice, and
+// stays for the follow-up. As the names are heard: Otto is often written down as "auto".
+const HEARD_AS: Record<string, string> = { vincent: "vincent|vince|vincents", roxy: "roxy|roxie|roxi|rocksy", otto: "otto|auto|oto|otho|autto", ernest: "ernest|earnest|ernst", julian: "julian|julien|jullian", sora: "sora|zora|sorah|soara" };
+const calledBy = (said: string): { id: string; rest: string } | undefined => {
+  for (const c of CHARACTERS) {
+    const m = new RegExp(`^\\s*(?:(?:hey|hi|hello|ok|okay|yo|oh)[\\s,]+)?(?:${HEARD_AS[c.id] ?? c.id})\\b[\\s,.!?:;-]*`, "i").exec(said);
+    if (m) return { id: c.id, rest: said.slice(m[0].length).trim() };
+  }
+  return undefined;
+};
+const voiceWho = new Map<string, { id: string; at: number }>();
+let voiceSpeaks = "";
 const voiceTurns = new Map<string, { at: number; turns: { role: "you" | "host"; text: string }[] }>();
 const voicebox = new VoiceBox(ha, {
   hear: async (pcm, rate) => {
     const r = await askGoogle(`v1beta/models/${process.env.VINCENT_QUICK_MODEL || "gemini-3.5-flash-lite"}:generateContent`, {
-      contents: [{ role: "user", parts: [{ text: "Write down exactly what the person says in this recording, in English, even if it is a single word. Reply with only their words. If there is truly no speech, reply with nothing at all." }, { inlineData: { mimeType: "audio/wav", data: wavOf(pcm, rate).toString("base64") } }] }],
+      contents: [{ role: "user", parts: [{ text: "Write down exactly what the person says in this recording, in English, even if it is a single word. They may begin with a name: Vincent, Roxy, Otto, Ernest, Julian or Sora. Reply with only their words. If there is truly no speech, reply with nothing at all." }, { inlineData: { mimeType: "audio/wav", data: wavOf(pcm, rate).toString("base64") } }] }],
       generationConfig: { temperature: 0, maxOutputTokens: 600, thinkingConfig: { thinkingLevel: "low" } },
     }, { kind: "talk", device: "voice", timeout: 20_000, what: "hear" });
     const j: any = await r.json().catch(() => ({}));
@@ -530,8 +542,14 @@ const voicebox = new VoiceBox(ha, {
     const room = store.rooms().find((r) => d?.rooms.includes(r.id))?.name;
     const me = { id: `voice-${(device || "speaker").slice(0, 10)}`, name: d?.name ?? "The voice speaker", person: "", deny: [] as string[] };
     const say = (what: string, kind = "settings") => { if (what) changes.add(me.name, what, kind); };
-    const { who } = hostVoice();
-    console.log(`[voicebox] ${me.name}${room ? ` in ${room}` : ""}: "${said.slice(0, 80)}"`);
+    const called = calledBy(said), was = voiceWho.get(me.id);
+    const { who } = hostVoice(called?.id ?? (was && Date.now() - was.at < 120_000 ? was.id : undefined));
+    if (called) said = called.rest;
+    if (was?.id !== who.id) voiceTurns.delete(me.id);
+    voiceWho.set(me.id, { id: who.id, at: Date.now() });
+    voiceSpeaks = who.id;
+    console.log(`[voicebox] ${me.name}${room ? ` in ${room}` : ""}, to ${who.name}: "${said.slice(0, 80)}"`);
+    if (!said) return "Yes?";
     try {
       // What was said a moment ago is remembered, so "the office" answers the host's "which room?".
       const mem = voiceTurns.get(me.id), turns = mem && Date.now() - mem.at < 120_000 ? mem.turns : [];
@@ -544,7 +562,7 @@ const voicebox = new VoiceBox(ha, {
   },
   say: async (text) => {
     const pieces: Buffer[] = []; let rate = 24000;
-    await speakStream(text.slice(0, 600), hostVoice().voice, "voice", (pcm, r) => { rate = r; pieces.push(Buffer.from(pcm, "base64")); });
+    await speakStream(text.slice(0, 600), hostVoice(voiceSpeaks || undefined).voice, "voice", (pcm, r) => { rate = r; pieces.push(Buffer.from(pcm, "base64")); });
     return { rate, pcm: Buffer.concat(pieces) };
   },
 });
