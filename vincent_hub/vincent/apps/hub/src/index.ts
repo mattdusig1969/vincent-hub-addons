@@ -349,6 +349,14 @@ function talkDeps(me: TalkMe, key: string, mine: { voices?: Record<string, { loc
         if (n) say(`Announced${roomId ? ` in the ${store.rooms().find((r) => r.id === roomId)?.name ?? "room"}` : ""} by asking the host`, "settings");
         return n;
       },
+      // One home only: the house's party line, on the phone or tablet that asked, a few seconds on so the host's own line is said first.
+      partyLine: { on: () => !!houseLine.state().host, play: async () => {
+        if (!intercom.open(me.id)) throw new Error("The party line plays in the Vincent app, on the phone or tablet that asks: this device has no screen open to play it on.");
+        const got = await houseLine.party(["vincent", "roxy", "otto", "ernest"].includes(character) ? character : "vincent");
+        setTimeout(() => intercom.say("the party line", [me.id], got.data, "audio/mpeg", got.seconds, "", 180), 3500).unref();
+        say("Listened in on the party line by asking the host", "settings");
+        return { title: got.title, seconds: got.seconds };
+      } },
   };
 }
 

@@ -55,6 +55,20 @@ export class HouseLine {
     console.log(`[houseline] joining the house at ${h}`);
     void this.look();
   }
+  /**
+   * The house's party line: a minute of the hosts gossiping, kept ready by the older Vincent. Taking one uses it up there
+   * (it makes the next by itself). `via` is the host who patches the listener in; their sign-off is on the end.
+   */
+  async party(via: string): Promise<{ data: Buffer; seconds: number; title: string }> {
+    if (!this.host) throw new Error("The line to the house is off.");
+    const base = `http://${this.host}:8812`;
+    const r = await (await fetch(`${base}/partyline/take`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ via, connect: false }), signal: AbortSignal.timeout(30_000) })).json() as any;
+    if (!r?.ok || !r.mp3_url) throw new Error(r?.reason === "none ready" ? "The party line is busy: nothing is ready to listen to this minute. It will be in a few minutes." : `The house would not connect the party line${r?.error ? `: ${String(r.error).slice(0, 80)}` : "."}`);
+    const a = await fetch(base + String(r.mp3_url), { signal: AbortSignal.timeout(20_000) });
+    if (!a.ok) throw new Error("The house connected the party line but the sound did not come through.");
+    console.log(`[houseline] party line: "${String(r.title ?? "")}", ${r.served_s} s, by ${via}`);
+    return { data: Buffer.from(await a.arrayBuffer()), seconds: Number(r.served_s) || 70, title: String(r.title ?? "") };
+  }
   /** For the app: the address in use, and whether Otto can be called right now. */
   state(): { host: string; otto: boolean } { return { host: this.host, otto: !!this.hangUp }; }
 

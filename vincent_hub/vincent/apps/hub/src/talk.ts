@@ -44,7 +44,12 @@ export interface TalkDeps {
   say: (what: string, kind: string) => void;
   /** Says words aloud in the host's voice on the home's phones and tablets (one room's, or all). How many it reached. */
   announce?: (text: string, roomId?: string) => Promise<number>;
+  /** One home only (see houseline.ts): the house's party line, played on the device that asked. Absent or off everywhere else. */
+  partyLine?: { on: () => boolean; play: () => Promise<{ title: string; seconds: number }> };
 }
+/** Offered only in the one home whose line to its older Vincent is on. */
+const PARTY_TOOL = { name: "party_line", description: "Patch the person into the house's party line: about a minute of this home's hosts overheard gossiping on the house wire, played on their phone or tablet. Call it whenever they ask for the party line, to listen in, or to hear what the hosts are saying about them. Never look the party line up." };
+const withParty = (tools: unknown[], deps: TalkDeps): unknown[] => deps.partyLine?.on() ? [{ functionDeclarations: [...(tools as any)[0].functionDeclarations, PARTY_TOOL] }] : tools;
 /**
  * The tools as a spoken conversation is given them: each description cut to its first sentence (what the tool does),
  * because a live call sends the whole list again, and is charged for it, with every reply. The inputs stay as they are.
@@ -409,7 +414,7 @@ export class Talk {
     const came = hosts?.from ? CHARACTERS.find((c) => c.id === hosts.from && c.id !== character) : undefined;
     const system = quick ? this.system(character, asker, now, true) + QUICK_NOTE : this.system(character, asker, now) + (!hosts || !others.length ? "" : `\n\nTHE OTHER HOSTS\nThis home has other hosts too: ${others.map((c) => c.name).join(", ")}. If the person asks to chat with one of them, to bring one on, or to switch to one, call bring_host, then write one short line in your own manner handing over to them by name. Never write as another host yourself.\nOnce in a conversation, and only when it is plainly winding down (the person says thanks, "okay, cool", "that's all" or the like, with nothing more to ask), add one short line in your own manner that you can always bring ${pick.length > 1 ? `${pick[0].name} or ${pick[1].name}` : pick[0].name} into the chat, or any of the others: they need only ask, for example "Hey, can I chat with ${pick[pick.length - 1].name}?". Say it once only: never if it was already said earlier in this conversation, never while they are in the middle of something, and never if the hosts have already changed in this conversation.`)
       + (came ? `\n\nYOU HAVE JUST BEEN BROUGHT IN\n${came.name}, another of this home's hosts, was in this typed conversation and has just handed it to you, because the person asked for you by name. Write one or two short, warm lines in your own manner: thank ${came.name} in a word, say hello to the person, and ask what you can do for them. Do not call bring_host now.` : "");
-    const tools = quick ? quickTools() : !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }];
+    const tools = withParty(quick ? quickTools() : !hosts || !others.length ? TOOLS : [{ functionDeclarations: [...TOOLS[0].functionDeclarations, { name: "bring_host", description: "Hand this typed conversation over to another of the home's hosts. Follow it with your short handing-over line.", parameters: { type: "OBJECT", properties: { host: { type: "STRING", enum: others.map((c) => c.id) } }, required: ["host"] } }] }], this.deps);
     let handoff: string | undefined;
     const contents: any[] = came ? [{ role: "user", parts: [{ text: `Hello, ${CHARACTERS.find((c) => c.id === character)?.name ?? "there"}.` }] }] : turns.slice(-16).map((t) => ({ role: t.role === "you" ? "user" : "model", parts: [{ text: String(t.text).slice(0, 1200) + (Array.isArray(t.recipes) && t.recipes.length ? `\n[Recipes on the screen, in order, with the ids save_recipe takes: ${t.recipes.slice(0, 8).map((r, i) => `${i + 1}. "${String(r.title).slice(0, 80)}" (id ${String(r.id).replace(/[^a-f0-9]/g, "").slice(0, 12)})`).join("; ")}]` : "") }] }));
     const did: string[] = [], cards: RecipeCard[] = [], kept: string[] = [], offers: TalkOffer[] = [];
@@ -534,7 +539,7 @@ Speak ${tongue} and nothing else, every time. The microphone hears televisions, 
         model: `models/${LIVE_MODEL}`,
         generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.voice } }, languageCode: voice.locale } },
         systemInstruction: { parts: [{ text: system }] },
-        tools: [{ functionDeclarations: [...liveTools(), { name: "look_at_house", description: "The state of the house this minute: what each device is doing, the forecast, the household's food and recipes. Give a room to look at just that room.", parameters: { type: "OBJECT", properties: { room: { type: "STRING", description: "A room's name, to look at only that room." } } } },
+        tools: [{ functionDeclarations: [...liveTools(), ...(this.deps.partyLine?.on() ? [PARTY_TOOL] : []), { name: "look_at_house", description: "The state of the house this minute: what each device is doing, the forecast, the household's food and recipes. Give a room to look at just that room.", parameters: { type: "OBJECT", properties: { room: { type: "STRING", description: "A room's name, to look at only that room." } } } },
           { name: "end_conversation", description: "End this spoken conversation and stop listening. Call it after your short goodbye when the person says they are done." },
           { name: "not_for_me", description: "What was just heard was not addressed to you. Call this instead of answering, and say nothing." },
           { name: "how_the_app_works", description: "How the Vincent app itself works: where things are and how to do them. Call for any \"how do I…\" question about the app." },
@@ -585,6 +590,13 @@ Speak ${tongue} and nothing else, every time. The microphone hears televisions, 
       const n = await this.deps.announce(message, room?.id);
       if (!n) return { ok: false, error: `No phone or tablet${room ? ` in the ${room.name}` : " at home"} has Vincent open right now, so nobody would hear it. Say so in a few words; an announcement plays on the home's phones and tablets with Vincent open.` };
       return { ok: true, did: `Announced${room ? ` in the ${room.name}` : ""}: "${message.slice(0, 80)}"` };
+    }
+    if (name === "party_line") {
+      if (!this.deps.partyLine?.on()) return { ok: false, error: "This home has no party line." };
+      try {
+        const got = await this.deps.partyLine.play();
+        return { ok: true, did: "Connected the party line", note: `It starts on their phone in a few seconds and runs about ${Math.round(got.seconds / 10) * 10} seconds; it ends with your own sign-off, already recorded. Say one short line in your own manner that you are patching them in, and nothing else. In a spoken conversation, then call end_conversation so the microphone does not listen to it.` } as any;
+      } catch (e) { return { ok: false, error: `${(e as Error).message} Say so in a few words.` }; }
     }
     if (name === "make_scene") {
       const description = String(args.description ?? "").trim().slice(0, 600);
