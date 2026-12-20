@@ -1138,6 +1138,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   }
   const kindOf = /^\/api\/rooms\/([a-f0-9]+)\/kind$/.exec(path);
   if (m === "POST" && kindOf) { const k = (await body(req)).kind; store.setRoomKind(kindOf[1], isRoomKind(k) ? k : undefined); say(`Changed what kind of room ${roomWord(kindOf[1])} is`); changed(); return json(res, 200, { ok: true }); }
+  // A TV box's remote was opened: its link is checked now, so the first press does not wait for that.
+  if (m === "POST" && path === "/api/tv/ready") { await devices.ready(String((await body(req)).id ?? "")).catch(() => {}); return json(res, 200, { ok: true }); }
   if (m === "POST" && path === "/api/control") {
     const b = await body(req), at = await controlOf(String(b.id ?? ""));
     const no = at ? barred(at.c.kind) : "";
