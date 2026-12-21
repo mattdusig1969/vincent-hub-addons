@@ -926,7 +926,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     return json(res, 200, { ok: true, wake: store.wakeTaught() });
   }
   if (m === "POST" && path === "/api/wake/forget") { store.clearWake(); console.log(`[wake] ${me.name} cleared what the home had learned`); devices.invalidate(); changed(); return json(res, 200, { ok: true }); }
-  if (m === "POST" && path === "/api/wake") { const b = await body(req); console.log(`[wake] ${me.name}: "hey ${String(b.who ?? "").slice(0, 20)}"${b.said ? ` then "${String(b.said).slice(0, 80)}"` : ""}`); return json(res, 200, { ok: true }); }
+  if (m === "POST" && path === "/api/wake") { const b = await body(req); console.log(`[wake] ${me.name}: "hey ${String(b.who ?? "").slice(0, 20)}"${b.said ? ` then "${String(b.said).slice(0, 80)}"` : ""}${b.heard ? ` (the device wrote down: "${String(b.heard).slice(0, 120)}")` : ""}`); return json(res, 200, { ok: true }); }
   // Starred music: kept on the hub so a person's phone and tablet show the same list.
   // The Lock Screen card: the phone hands over what Apple needs to reach it; GET says how it is going.
   // A phone or tablet that may be sent notifications: its push token. GET says which devices can be reached.
