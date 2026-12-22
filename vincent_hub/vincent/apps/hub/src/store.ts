@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, rmSync 
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { wakeIsAnothers } from "../../../packages/core/src/index.ts";
 import type { ControlRequest, ListStatus, Palette, Reminder, Repeat, Timer, Room, RoomKind, Scene, SceneWhen, GuestPass, GuestInfo } from "../../../packages/core/src/index.ts";
 
 /** The parts of the look one phone or tablet may choose for itself. Anything left out follows the home. */
@@ -419,7 +420,7 @@ export const store = {
   setHostMac(entry: string, mac: string): void { saved.hostMacs = { ...saved.hostMacs, [entry]: mac }; save(); },
   tvMac(entry: string): string | undefined { return saved.tvMacs?.[entry]; },
   setTvMac(entry: string, mac: string): void { saved.tvMacs = { ...saved.tvMacs, [entry]: mac }; save(); },
-  wakeTaught(): Record<string, string[]> { return Object.fromEntries(Object.entries(saved.wake ?? {}).map(([k, v]) => [k, [...v]])); },
+  wakeTaught(): Record<string, string[]> { return Object.fromEntries(Object.entries(saved.wake ?? {}).map(([k, v]) => [k, v.filter((x) => !wakeIsAnothers(x))])); },
   /** Adds what a device learned: newest first, twelve ways a host at most (room for several people). True when anything was new. */
   addWake(add: Record<string, string[]>): boolean {
     const all = { ...saved.wake }; let changed = false;

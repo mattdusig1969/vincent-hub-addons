@@ -643,3 +643,9 @@ export * from "./reminders.ts";
 export * from "./recipes.ts";
 export * from "./guests.ts";
 export * from "./holidays.ts";
+
+/**
+ * A taught way of saying a host's name that is really another assistant's call ("hey siri", "alexa"): never kept, or every
+ * time someone in the room calls that assistant, a host answers.
+ */
+export const wakeIsAnothers = (phrase: string): boolean => /\b(siri|alexa|google|cortana|bixby|nabu|jarvis|mycroft)\b/i.test(phrase);

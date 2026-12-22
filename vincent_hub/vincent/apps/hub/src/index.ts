@@ -101,7 +101,7 @@ import { Backup } from "./backup.ts";
 import { cloudVersion, checkIn, reportLive, remoteCall, hubName } from "./cloud.ts";
 import { Remote } from "./remote.ts";
 import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
-import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, type SunTimes } from "../../../packages/core/src/index.ts";
+import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, wakeIsAnothers, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
 const PORT = Number(process.env.VINCENT_HUB_PORT ?? 8870);
@@ -919,7 +919,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   if (m === "POST" && path === "/api/wake/taught") {
     const b = await body(req), add: Record<string, string[]> = {};
     for (const c of CHARACTERS) {
-      const list = (Array.isArray(b.add?.[c.id]) ? b.add[c.id] : []).map((x: unknown) => String(x).toLowerCase().replace(/[^a-z ]+/g, " ").split(" ").filter(Boolean).join(" ")).filter((x: string) => x.length >= 6 && x.length <= 40 && x.split(" ").length >= 2 && x.split(" ").length <= 4);
+      const list = (Array.isArray(b.add?.[c.id]) ? b.add[c.id] : []).map((x: unknown) => String(x).toLowerCase().replace(/[^a-z ]+/g, " ").split(" ").filter(Boolean).join(" ")).filter((x: string) => x.length >= 6 && x.length <= 40 && x.split(" ").length >= 2 && x.split(" ").length <= 4 && !wakeIsAnothers(x));
       if (list.length) add[c.id] = list.slice(0, 12);
     }
     if (store.addWake(add)) { console.log(`[wake] ${me.name} taught ${Object.values(add).reduce((n, l) => n + l.length, 0)} ways of saying the names`); devices.invalidate(); changed(); }
