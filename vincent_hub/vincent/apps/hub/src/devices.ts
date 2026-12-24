@@ -140,6 +140,16 @@ function stillStarted(entityId: string, st: string, a: Record<string, any>): str
   if (spoke || (settled && (st === "off" || st === "idle"))) { started.delete(entityId); return ""; }
   return r.key;
 }
+/**
+ * A Control4 room says only "on" and its source, never playing or paused: music paused or ended there looks the same as
+ * music playing. The song's name is the tell: while music plays it changes every few minutes. A room that names a song
+ * and has reported nothing new for 20 minutes is on, and silent.
+ */
+function c4Stopped(s: HaState, a: Record<string, any>): boolean {
+  if (!String(a.media_title ?? "").trim()) return false; // a source that names no song: nothing to go by
+  const last = Date.parse(s.last_updated ?? s.last_changed);
+  return Number.isFinite(last) && Date.now() - last > 20 * 60_000;
+}
 export function askedToPlay(entityId: string, title: string, from: string, was: string): void { asked.set(entityId, { title, from, was, at: Date.now() }); }
 
 export class Devices {
@@ -812,7 +822,7 @@ function project(id: string, name: string, domain: string, s: HaState | undefine
       const stale = !!ask && st === "playing" && Date.now() - ask.at < 30 * 60_000 && String(a.media_title ?? "") === ask.was;
       if (ask && !stale && (Date.now() - ask.at > 15_000 || String(a.media_title ?? "") !== ask.was)) asked.delete(s!.entity_id);
       return {
-        ...base, kind: "media", state: st, started: s ? stillStarted(s.entity_id, st, a) : "", ...(s?.state === "on" ? { powered: true } : {}), ...(s?.state === "on" && integration === "control4" && typeof a.source === "string" && a.source ? { sounding: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
+        ...base, kind: "media", state: st, started: s ? stillStarted(s.entity_id, st, a) : "", ...(s?.state === "on" ? { powered: true } : {}), ...(s?.state === "on" && integration === "control4" && typeof a.source === "string" && a.source && !c4Stopped(s, a) ? { sounding: true } : {}), title: said(a.media_title), artist: said(a.media_artist), album: said(a.media_album_name),
         // A TV playing through a soundbar or receiver cannot be set to a level, only stepped up and down: the level it reports is not the one heard.
         ...(stepsOnly(a) ? { volumeSteps: true } : { volume: (() => {
           if (typeof a.volume_level === "number") { const v = Math.round(a.volume_level * 100); if (s) lastVolume.set(s.entity_id, v); return v; }

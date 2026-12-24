@@ -11,7 +11,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export interface HaState { entity_id: string; state: string; attributes: Record<string, any>; last_changed: string }
+export interface HaState { entity_id: string; state: string; attributes: Record<string, any>; last_changed: string; /** When it last reported anything new at all (its state, or a detail such as the song). */ last_updated?: string }
 
 type Target = { ws: string; rest: string; token: () => Promise<string> };
 
