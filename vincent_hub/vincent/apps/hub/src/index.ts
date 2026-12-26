@@ -81,6 +81,7 @@ import { dir as dataDir } from "./store.ts";
 import { Flows } from "./flows.ts";
 import { Echo, ECHO_DRIVER } from "./echo.ts";
 import { AlarmCom, ALARMCOM_DRIVER } from "./alarmcom.ts";
+import { habits } from "./habits.ts";
 import { COMMUNITY_PARTS } from "./community.ts";
 import { CustomPart } from "./custom.ts";
 import { ensureCredentials } from "./credentials.ts";
@@ -100,7 +101,7 @@ import { NowPlaying } from "./nowplaying.ts";
 import { Backup } from "./backup.ts";
 import { cloudVersion, checkIn, reportLive, remoteCall, hubName } from "./cloud.ts";
 import { Remote } from "./remote.ts";
-import type { Device, Repeat, Scene } from "../../../packages/core/src/index.ts";
+import type { Device, Habit, Repeat, Scene } from "../../../packages/core/src/index.ts";
 import { scaleLine, usWords, dayKey, whenDue, whenWords, whenAllows, triggerState, sceneWhens, everythingOff, cleanSays, RULES, ruleFor, controlWords, CLIMATE_MODES, wakeIsAnothers, type SunTimes } from "../../../packages/core/src/index.ts";
 import { THEMES, CUSTOM_THEME, cleanPalette, STYLES, HOME_STYLE, FONTS, CHARACTERS, VOICE_LANGUAGES, defaultVoice, outfitOf, type HubStatus, type SetupRequest, type Software } from "../../../packages/core/src/index.ts";
 
@@ -304,6 +305,7 @@ async function widgetThings() {
 }
 // The widgets are told to look again (a silent message to each phone) when the alarm changes, or a door, a window, a
 // lock or a garage door does. At most once a minute: a phone that is sent these too often stops being given them.
+let alarmWas = "";
 let widgetSeen = "", widgetCheck: NodeJS.Timeout | undefined, widgetTold = 0;
 const watchWidgets = () => {
   if (widgetCheck) return;
@@ -313,6 +315,9 @@ const watchWidgets = () => {
       const t = await widgetThings(), now = JSON.stringify([t.alarm?.state, t.open, t.locks.map((l) => l.locked), t.doors.map((d) => d.open)]);
       if (widgetSeen && now !== widgetSeen) { widgetTold = Date.now(); alerts.nudge().catch(() => {}); }
       widgetSeen = now;
+      // The alarm set or turned off, by whatever means (its own panel, its maker's app): counted as done today for the habits Home offers.
+      if (t.alarm && ["off", "home", "away", "night"].includes(t.alarm.state) && alarmWas && alarmWas !== t.alarm.state) habits.seen(`alarm:${t.alarm.id}:${t.alarm.state}`);
+      if (t.alarm) alarmWas = t.alarm.state;
     } catch { /* next change */ }
   }, Math.max(2_000, 60_000 - (Date.now() - widgetTold)));
 };
@@ -1078,6 +1083,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const lasts = saved?.lasts ?? (b.id ? 0 : cleanLasts(b.lasts));
     const r = await scenes.run(allowed, lasts && allowed.length ? { scene: saved?.id ?? `try-${me.id}`, name: saved?.name ?? "A scene being tried", minutes: lasts } : undefined);
     if (b.id) say(`Ran the scene "${store.scenes().find((x) => x.id === b.id)?.name ?? ""}"`, "scenes");
+    if (saved && r.done) habits.note(`scene:${saved.id}`, me.person || me.id, { title: saved.name });
     return json(res, 200, { ok: true, ...r, ...(allowed.length < steps.length ? { message: `${steps.length - allowed.length} part${steps.length - allowed.length === 1 ? "" : "s"} left out: this device is not allowed to control them.` } : {}) });
   }
   if (m === "POST" && path === "/api/scenes/undo") return json(res, 200, { ok: await scenes.back(String((await body(req)).undo ?? "")) });
@@ -1139,6 +1145,31 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
   const kindOf = /^\/api\/rooms\/([a-f0-9]+)\/kind$/.exec(path);
   if (m === "POST" && kindOf) { const k = (await body(req)).kind; store.setRoomKind(kindOf[1], isRoomKind(k) ? k : undefined); say(`Changed what kind of room ${roomWord(kindOf[1])} is`); changed(); return json(res, 200, { ok: true }); }
   // A TV box's remote was opened: its link is checked now, so the first press does not wait for that.
+  // Habits: what this person does about now most days, and nobody has done yet today. Offered on Home; nothing runs by itself.
+  if (m === "GET" && path === "/api/habits") {
+    const all = await devices.all(), flat = all.filter((d) => d.status === "added").flatMap((d) => d.controls.map((c) => ({ d, c })));
+    const sc = await scenesNow(), out: Habit[] = [], usual = "You usually do this about now";
+    for (const h of habits.now(me.person || me.id, homeZone())) {
+      const [kind, a, ...rest] = h.key.split(":");
+      if (kind === "alarm") {
+        const at = flat.find((x) => x.c.id === a), to = rest[0];
+        if (!at || at.c.kind !== "alarm" || !at.c.available || barred("alarm")) continue;
+        // Only when it would change something: turning off an alarm that is set, or setting one that is off.
+        if (to === "off" ? !["home", "away", "night"].includes(at.c.state) : at.c.state !== "off" || !at.c.modes.includes(to as "home")) continue;
+        out.push({ id: h.key, kind: "alarm", title: to === "off" ? "Turn off the alarm" : `Set the alarm: ${to === "home" ? "Stay" : to === "away" ? "Away" : "Night"}`, line: usual, room: at.d.rooms[0] ?? "none" });
+      } else if (kind === "scene") {
+        const s = sc.find((x) => x.id === a);
+        if (s) out.push({ id: h.key, kind: "scene", title: s.name, line: "You usually run this scene about now", scene: s.id });
+      } else if (kind === "play" && h.what?.item) {
+        const at = flat.find((x) => x.c.id === a);
+        if (!at || at.c.kind !== "media" || !at.c.available || barred("media") || at.c.state === "playing" || at.c.sounding) continue;
+        const where = store.rooms().find((r) => r.id === at.d.rooms[0])?.name ?? at.d.name;
+        out.push({ id: h.key, kind: "media", title: `Play ${h.what.title || "music"}`, line: `${where} · you usually play this about now`, speaker: a, item: h.what.item as Habit["item"], room: at.d.rooms[0] ?? "none" });
+      }
+    }
+    return json(res, 200, { habits: out.slice(0, 3) });
+  }
+  if (m === "POST" && path === "/api/habits/drop") { habits.drop(me.person || me.id, String((await body(req)).id ?? "").slice(0, 700)); return json(res, 200, { ok: true }); }
   if (m === "POST" && path === "/api/tv/ready") { await devices.ready(String((await body(req)).id ?? "")).catch(() => {}); return json(res, 200, { ok: true }); }
   if (m === "POST" && path === "/api/control") {
     const b = await body(req), at = await controlOf(String(b.id ?? ""));
@@ -1149,6 +1180,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     if (cmdId && !remote.ledger.claim(me.id, cmdId)) return json(res, 200, { ok: true, repeat: true });
     try { await devices.control(b); } catch (e) { if (cmdId) remote.ledger.finish(me.id, cmdId, "failed"); throw e; }
     if (cmdId) remote.ledger.finish(me.id, cmdId, "local");
+    if (at?.c.kind === "alarm" && (b.action === "disarm" || (b.action === "arm" && ["home", "away", "night"].includes(String(b.mode))))) habits.note(`alarm:${at.c.id}:${b.action === "disarm" ? "off" : b.mode}`, me.person || me.id, { title: at.d.name });
     if (at?.c.kind === "media") nowPlaying.note(me.id, at.c.id); // a press on its remote counts: that is how a TV box is used
     // A press on the remote is not written down: a film takes a hundred of them.
     if (at && b.action !== "key") say(controlWords(at.c.name === at.d.name || at.d.controls.length === 1 ? at.d.name : `${at.d.name} ${at.c.name}`, at.c.kind, String(b.action), b.value, (b.zone ? (at.c.kind === "alarm" ? at.c.zones?.find((z) => z.id === b.zone)?.name : undefined) : undefined) ?? CLIMATE_MODES.find((x) => x.id === b.mode)?.name ?? b.mode), ruleFor(at.c.kind) ?? "settings");
@@ -1169,7 +1201,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string): Pro
     const q = (new URL(req.url ?? "/", "http://hub").searchParams.get("q") ?? "").trim().slice(0, 80);
     return json(res, 200, { groups: q.length < 2 ? [] : await media.musicSearch(med[1], q) });
   }
-  if (med && m === "POST" && med[2] === "play") { const b = await body(req); await media.play(med[1], b); nowPlaying.note(me.id, med[1]); const at = await controlOf(med[1]); say(`Played ${String(b.title ?? "something").slice(0, 60)} on ${at?.d.name ?? "a speaker"}`, "media"); return json(res, 200, { ok: true }); }
+  if (med && m === "POST" && med[2] === "play") { const b = await body(req); await media.play(med[1], b); nowPlaying.note(me.id, med[1]); const at = await controlOf(med[1]);
+    if (b.kind && b.id && String(b.id).length < 600) habits.note(`play:${med[1]}:${String(b.kind).slice(0, 30)}:${String(b.id)}`, me.person || me.id, { title: String(b.title ?? "").slice(0, 80), speaker: med[1], item: { kind: String(b.kind), id: String(b.id), title: String(b.title ?? "").slice(0, 80), ...(b.subtitle ? { subtitle: String(b.subtitle).slice(0, 80) } : {}), ...(typeof b.art === "string" && b.art.length < 600 ? { art: b.art } : {}) } }); say(`Played ${String(b.title ?? "something").slice(0, 60)} on ${at?.d.name ?? "a speaker"}`, "media"); return json(res, 200, { ok: true }); }
   // Timers: set by asking the host, or here; stopped from any screen.
   if (m === "POST" && path === "/api/timers") {
     const b = await body(req);

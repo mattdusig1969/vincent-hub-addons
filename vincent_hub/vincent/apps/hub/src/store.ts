@@ -25,6 +25,8 @@ interface Saved {
   apple?: Record<string, AppleSaved>;
   /** How each host's name is written down when the people of this home say it ("hey vinsen"), learned on any device and used by all of them. */
   wake?: Record<string, string[]>;
+  /** What each device does and when, for the habits Home offers (habits.ts). */
+  habits?: { did: { key: string; dev: string; at: number }[]; what: Record<string, { title: string; speaker?: string; item?: Record<string, unknown> }>; drops: Record<string, string[]> };
   /** device id -> added | ignored. Absent = found. */
   devices: Record<string, "added" | "ignored">;
   /** Integrations the household said yes to: every device they bring is added. */
@@ -420,6 +422,8 @@ export const store = {
   setHostMac(entry: string, mac: string): void { saved.hostMacs = { ...saved.hostMacs, [entry]: mac }; save(); },
   tvMac(entry: string): string | undefined { return saved.tvMacs?.[entry]; },
   setTvMac(entry: string, mac: string): void { saved.tvMacs = { ...saved.tvMacs, [entry]: mac }; save(); },
+  habits() { return { did: [...(saved.habits?.did ?? [])], what: { ...(saved.habits?.what ?? {}) }, drops: { ...(saved.habits?.drops ?? {}) } }; },
+  setHabits(h: NonNullable<Saved["habits"]>): void { saved.habits = h; save(); },
   wakeTaught(): Record<string, string[]> { return Object.fromEntries(Object.entries(saved.wake ?? {}).map(([k, v]) => [k, v.filter((x) => !wakeIsAnothers(x))])); },
   /** Adds what a device learned: newest first, twelve ways a host at most (room for several people). True when anything was new. */
   addWake(add: Record<string, string[]>): boolean {

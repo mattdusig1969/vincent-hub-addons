@@ -649,3 +649,11 @@ export * from "./holidays.ts";
  * time someone in the room calls that assistant, a host answers.
  */
 export const wakeIsAnothers = (phrase: string): boolean => /\b(siri|alexa|google|cortana|bixby|nabu|jarvis|mycroft)\b/i.test(phrase);
+
+/** Something this person does at about this time most days, offered on Home with one tap (the hub works it out; it never acts by itself). */
+export interface Habit {
+  id: string; kind: "alarm" | "scene" | "media"; title: string; line: string;
+  /** Alarm: the room its page opens at (the alarm is set and turned off there, by its own slide). */ room?: string;
+  /** Scene: the scene to run. */ scene?: string;
+  /** Media: the speaker and what to play on it. */ speaker?: string; item?: { kind: string; id: string; title: string; subtitle?: string; art?: string };
+}
